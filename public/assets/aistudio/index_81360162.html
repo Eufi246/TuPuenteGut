@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tu Puente - Asistente Comunitario</title>
+  <!-- Tailwind CSS para diseño rápido -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome para íconos -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            rosamex: '#D81B60', // Rosa mexicano vibrante
+            cafecito: '#C59B6D', // Café claro adobe
+            cafedark: '#8C6D4F', // Café oscuro de contraste
+            verdeCactus: '#2E7D32', // Verde cactus
+            verdedark: '#1B5E20' // Verde oscuro cactus
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Fondo con textura sutil y patrón cultural en los bordes */
+    body {
+      background-color: #FDFBF7;
+      background-image: radial-gradient(#C59B6D 0.5px, transparent 0.5px), radial-gradient(#C59B6D 0.5px, #FDFBF7 0.5px);
+      background-size: 40px 40px;
+      background-position: 0 0, 20px 20px;
+      background-opacity: 0.05;
+    }
+    .cultural-border {
+      background: repeating-linear-gradient(45deg, #D81B60, #D81B60 10px, #2E7D32 10px, #2E7D32 20px, #C59B6D 20px, #C59B6D 30px);
+      height: 6px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans text-stone-800 pb-8">
+
+  <div class="cultural-border"></div>
+
+  <!-- ENCABEZADO -->
+  <header class="text-center py-6 px-4 bg-white shadow-sm border-b-2 border-cafecito/30">
+    <div class="max-w-md mx-auto flex flex-col items-center">
+      <!-- Ícono ilustrativo de puente -->
+      <div class="text-rosamex text-4xl mb-1">
+        <i class="fa-solid fa-bridge-water"></i>
+      </div>
+      <h1 class="text-3xl font-extrabold text-stone-900 tracking-tight">
+        <span class="text-rosamex">Tu</span> <span class="text-verdeCactus">Puente</span>
+      </h1>
+      <p class="text-sm font-medium text-cafedark mt-1">
+        Guía y orientación para jóvenes de comunidades indígenas
+      </p>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-md w-full mx-auto px-4 mt-6 flex flex-col gap-6">
+
+    <!-- SECCIÓN: DOS BOTONES GRANDES (TEXTO Y VOZ) -->
+    <section class="grid grid-cols-2 gap-4">
+      <!-- Botón de Texto -->
+      <button onclick="seleccionarModo('texto')" id="btn-modo-texto" class="flex flex-col items-center justify-center p-6 bg-rosamex text-white rounded-3xl shadow-lg hover:bg-rose-700 active:scale-95 transition-all border-4 border-transparent hover:border-cafecito">
+        <div class="bg-white/20 p-4 rounded-2xl mb-3 text-3xl">
+          <i class="fa-solid fa-comment-dots"></i>
+        </div>
+        <span class="font-bold text-lg">Escribir duda</span>
+        <span class="text-xs text-rose-100 mt-1">Por chat / texto</span>
+      </button>
+
+      <!-- Botón de Voz -->
+      <button onclick="seleccionarModo('voz')" id="btn-modo-voz" class="flex flex-col items-center justify-center p-6 bg-verdeCactus text-white rounded-3xl shadow-lg hover:bg-emerald-800 active:scale-95 transition-all border-4 border-transparent hover:border-cafecito">
+        <div class="bg-white/20 p-4 rounded-2xl mb-3 text-3xl animate-pulse">
+          <i class="fa-solid fa-microphone"></i>
+        </div>
+        <span class="font-bold text-lg">Hablar</span>
+        <span class="text-xs text-emerald-100 mt-1">Por voz / audio</span>
+      </button>
+    </section>
+
+    <!-- PANTALLA: CHAT Y TEXTO (Oculta al inicio, se activa al elegir modo) -->
+    <section id="chat-section" class="bg-white rounded-3xl shadow-md border border-cafecito/30 flex-1 flex flex-col overflow-hidden min-h-[350px]">
+      
+      <!-- Indicador de modo -->
+      <div class="bg-stone-50 px-4 py-3 border-b border-cafecito/20 flex justify-between items-center text-sm">
+        <span class="font-bold text-cafedark" id="chat-status">
+          <i class="fa-solid fa-circle-info mr-1"></i> Selecciona un modo arriba para empezar
+        </span>
+        <button onclick="reiniciarChat()" class="text-rosamex font-bold hover:underline hidden" id="btn-reiniciar">
+          Reiniciar
+        </button>
+      </div>
+
+      <!-- Historial de mensajes -->
+      <div id="chat-history" class="flex-1 p-4 overflow-y-auto space-y-3 max-h-[320px] bg-stone-50/50">
+        <div class="bg-cafecito/10 border border-cafecito/30 p-4 rounded-2xl text-center text-stone-600 text-sm">
+          👋 ¡Hola! Soy tu asistente de Gemini en Tu Puente. Elige cómo prefieres comunicarte arriba o presiona una duda común aquí abajo para que te ayude.
+        </div>
+      </div>
+
+      <!-- Input de Texto (solo visible si selecciona Texto) -->
+      <div id="input-container-texto" class="p-3 border-t border-cafecito/20 bg-white hidden">
+        <form onsubmit="enviarMensajeTexto(event)" class="flex gap-2">
+          <input id="input-mensaje" type="text" placeholder="Escribe tu pregunta aquí..." class="flex-1 px-4 py-2 rounded-full border border-cafecito/50 focus:outline-none focus:ring-2 focus:ring-rosamex text-sm">
+          <button type="submit" class="bg-rosamex text-white p-2.5 rounded-full hover:bg-rose-700 active:scale-95 transition-all w-10 h-10 flex items-center justify-center">
+            <i class="fa-solid fa-paper-plane text-sm"></i>
+          </button>
+        </form>
+      </div>
+
+      <!-- Grabadora de Voz (solo visible si selecciona Voz) -->
+      <div id="input-container-voz" class="p-4 border-t border-cafecito/20 bg-stone-50/80 flex flex-col items-center gap-3 hidden">
+        <button id="btn-grabar" onmousedown="iniciarGrabacion()" onmouseup="detenerGrabacion()" class="bg-rosamex text-white w-16 h-16 rounded-full flex items-center justify-center shadow-lg active:scale-90 hover:bg-rose-700 transition-all border-4 border-white ring-4 ring-rosamex/20">
+          <i id="icono-microfono" class="fa-solid fa-microphone text-2xl"></i>
+        </button>
+        <p id="instruccion-voz" class="text-xs text-cafedark font-bold">
+          Mantén presionado el botón para hablar, suéltalo para enviar.
+        </p>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: BOTONES CON TRÁMITES COMUNES -->
+    <section>
+      <h2 class="text-sm font-extrabold text-cafedark uppercase tracking-wider mb-3 px-1">
+        Trámites Comunes
+      </h2>
+      <div class="flex flex-wrap gap-2">
+        <button onclick="preguntarTramite('¿Cómo puedo tramitar mi CURP por primera vez?')" class="bg-white hover:bg-cafecito/10 border-2 border-cafecito/40 px-3 py-2 rounded-2xl text-xs font-semibold text-stone-700 flex items-center gap-2 active:scale-95 transition-all">
+          <i class="fa-solid fa-address-card text-rosamex"></i> Obtener CURP
+        </button>
+        <button onclick="preguntarTramite('¿Cuáles son los requisitos para sacar mi Acta de Nacimiento?')" class="bg-white hover:bg-cafecito/10 border-2 border-cafecito/40 px-3 py-2 rounded-2xl text-xs font-semibold text-stone-700 flex items-center gap-2 active:scale-95 transition-all">
+          <i class="fa-solid fa-file-invoice text-rosamex"></i> Acta de Nacimiento
+        </button>
+        <button onclick="preguntarTramite('¿Cómo me inscribo a la escuela o universidad?')" class="bg-white hover:bg-cafecito/10 border-2 border-cafecito/40 px-3 py-2 rounded-2xl text-xs font-semibold text-stone-700 flex items-center gap-2 active:scale-95 transition-all">
+          <i class="fa-solid fa-school text-verdeCactus"></i> Inscripción Escolar
+        </button>
+        <button onclick="preguntarTramite('¿Qué becas hay disponibles para estudiantes y cómo las pido?')" class="bg-white hover:bg-cafecito/10 border-2 border-cafecito/40 px-3 py-2 rounded-2xl text-xs font-semibold text-stone-700 flex items-center gap-2 active:scale-95 transition-all">
+          <i class="fa-solid fa-graduation-cap text-verdeCactus"></i> Becas y Apoyos
+        </button>
+        <button onclick="preguntarTramite('¿Cómo y dónde se hacen los pagos de las fichas o colegiaturas?')" class="bg-white hover:bg-cafecito/10 border-2 border-cafecito/40 px-3 py-2 rounded-2xl text-xs font-semibold text-stone-700 flex items-center gap-2 active:scale-95 transition-all">
+          <i class="fa-solid fa-wallet text-cafedark"></i> Pagos y Fichas
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Lógica en JavaScript -->
+  <script>
+    const BACKEND_URL = 'http://localhost:3000/api/chat';
+    let modoActual = null;
+    let mediaRecorder = null;
+    let fragmentosAudio = [];
+    let chatHistory = []; // Almacena el historial para enviarlo al back
+
+    function seleccionarModo(modo) {
+      modoActual = modo;
+      document.getElementById('chat-status').innerHTML = `Modo: <span class="capitalize font-bold text-stone-800">${modo}</span>`;
+      document.getElementById('btn-reiniciar').classList.remove('hidden');
+
+      // Animación en los botones principales
+      document.getElementById('btn-modo-texto').style.opacity = modo === 'texto' ? '1' : '0.5';
+      document.getElementById('btn-modo-voz').style.opacity = modo === 'voz' ? '1' : '0.5';
+
+      if (modo === 'texto') {
+        document.getElementById('input-container-texto').classList.remove('hidden');
+        document.getElementById('input-container-voz').classList.add('hidden');
+      } else {
+        document.getElementById('input-container-texto').classList.add('hidden');
+        document.getElementById('input-container-voz').classList.remove('remove', 'hidden');
+        configurarGrabador();
+      }
+    }
+
+    function agregarMensaje(remitente, texto) {
+      const chat = document.getElementById('chat-history');
+      const msgDiv = document.createElement('div');
+      msgDiv.className = `max-w-[85%] p-3 rounded-2xl text-sm ${
+        remitente === 'usuario' 
+          ? 'bg-rosamex text-white ml-auto rounded-tr-none' 
+          : 'bg-cafecito/20 text-stone-800 rounded-tl-none border border-cafecito/30'
+      }`;
+      msgDiv.innerText = texto;
+      chat.appendChild(msgDiv);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    // Modo Texto
+    async function enviarMensajeTexto(e) {
+      if (e) e.preventDefault();
+      const input = document.getElementById('input-mensaje');
+      const mensaje = input.value.trim();
+      if (!mensaje) return;
+
+      agregarMensaje('usuario', mensaje);
+      input.value = '';
+
+      try {
+        const res = await fetch(`${BACKEND_URL}/text`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: mensaje, history: chatHistory })
+        });
+        const data = await res.json();
+        if (data.reply) {
+          agregarMensaje('asistente', data.reply);
+          chatHistory = data.updatedHistory || chatHistory;
+        } else {
+          agregarMensaje('asistente', 'Hubo un error de conexión con Gemini.');
+        }
+      } catch (err) {
+        agregarMensaje('asistente', 'No pude conectar con el servidor.');
+      }
+    }
+
+    // Evento de clics en Trámites Rápidos
+    function preguntarTramite(texto) {
+      if (!modoActual) seleccionarModo('texto');
+      document.getElementById('input-mensaje').value = texto;
+      enviarMensajeTexto();
+    }
+
+    // Modo Voz (Grabación del micrófono)
+    async function configurarGrabador() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = e => fragmentosAudio.push(e.data);
+        mediaRecorder.onstop = enviarAudioAlServidor;
+      } catch (err) {
+        alert('Necesitamos permiso para usar el micrófono para esta función.');
+      }
+    }
+
+    function iniciarGrabacion() {
+      if (!mediaRecorder) return;
+      fragmentosAudio = [];
+      mediaRecorder.start();
+      document.getElementById('icono-microfono').className = 'fa-solid fa-circle-stop text-2xl animate-ping';
+      document.getElementById('instruccion-voz').innerText = 'Grabando... suelta para enviar';
+    }
+
+    function detenerGrabacion() {
+      if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
+      mediaRecorder.stop();
+      document.getElementById('icono-microfono').className = 'fa-solid fa-microphone text-2xl';
+      document.getElementById('instruccion-voz').innerText = 'Enviando audio a Gemini...';
+    }
+
+    async function enviarAudioAlServidor() {
+      const blobAudio = new Blob(fragmentosAudio, { type: 'audio/webm' });
+      const formData = new FormData();
+      formData.append('audio', blobAudio, 'grabacion.webm');
+
+      agregarMensaje('usuario', '🎤 Nota de voz enviada');
+
+      try {
+        const res = await fetch(`${BACKEND_URL}/audio`, {
+          method: 'POST',
+          body: formData
+        });
+        const data = await res.json();
+        if (data.reply) {
+          agregarMensaje('asistente', data.reply);
+          // Opcional: Reproducir en voz alta la respuesta
+          const lectura = new SpeechSynthesisUtterance(data.reply);
+          lectura.lang = 'es-MX';
+          window.speechSynthesis.speak(lectura);
+        }
+      } catch (err) {
+        agregarMensaje('asistente', 'No se pudo procesar el audio en el servidor.');
+      }
+      document.getElementById('instruccion-voz').innerText = 'Mantén presionado el botón para hablar, suéltalo para enviar.';
+    }
+
+    function reiniciarChat() {
+      chatHistory = [];
+      document.getElementById('chat-history').innerHTML = `
+        <div class="bg-cafecito/10 border border-cafecito/30 p-4 rounded-2xl text-center text-stone-600 text-sm">
+          Historial reiniciado. Pregúntame lo que necesites.
+        </div>
+      `;
+    }
+  </script>
+</body>
+</html>

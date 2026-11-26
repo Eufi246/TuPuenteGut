@@ -1,0 +1,6 @@
+{
+  "name": "Tu Puente — Asistente Educativo Comunitario",
+  "description": "Prototipo funcional y documentación técnica de Tu Puente, asistente por texto y voz para orientar a jóvenes de comunidades indígenas en trámites educativos en México.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
