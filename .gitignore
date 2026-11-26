@@ -4,5 +4,10 @@ dist/
 coverage/
 .DS_Store
 *.log
+.env
 .env*
 !.env.example
+*_config.php
+.dart_tool/
+*.jks
+key.properties

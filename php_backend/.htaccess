@@ -1,0 +1,31 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /tupuente/
+
+  # Forzar HTTPS y redirigir www al host canónico sin www
+  RewriteCond %{HTTPS} !=on [OR]
+  RewriteCond %{HTTP_HOST} ^www\. [NC]
+  RewriteRule ^(.*)$ https://clubdecienciafronteriza.com/tupuente/$1 [R=301,L]
+
+  # Bloquear acceso público directo a lib/, sql/ y archivos de plantilla/documentación
+  RewriteRule ^(lib|sql)(/|$) - [F,L]
+  RewriteRule ^(config\.example\.php|README_SERVIDOR\.md)$ - [F,L]
+</IfModule>
+
+# Sin caché en /api
+<IfModule mod_headers.c>
+  SetEnvIf Request_URI "^/tupuente/api/" IS_API_REQ
+  Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0" env=IS_API_REQ
+  Header set Pragma "no-cache" env=IS_API_REQ
+</IfModule>
+
+# Anular la caché heredada de SpeedyCache para esta app
+<IfModule mod_headers.c>
+  <FilesMatch "\.(php|json|html)$">
+    Header unset CDN-Cache-Control
+    Header unset Cache-Tag
+    Header set Cache-Control "no-store, no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
