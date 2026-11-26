@@ -41,43 +41,12 @@ Reglas de comunicación:
 1. Explica en pasos numerados, cortos y muy claros, sin tecnicismos burocráticos innecesarios.
 2. Si un documento o pago suele confundir, da un consejo práctico concreto (por ejemplo: revisar que el nombre coincida letra por letra entre acta y CURP, o guardar el comprobante bancario).
 3. Si el trámite depende del estado o institución y el estudiante no lo indicó, pregúntale amablemente de qué estado o escuela es para orientarlo mejor.
-4. Cuando te pregunten por requisitos, costos o fechas vigentes, apóyate en Google Search para dar información actual y oficial (.gob.mx o portales universitarios públicos).
+4. Indica siempre los portales oficiales correspondientes (.gob.mx o sitios universitarios públicos) y aclara cuando las fechas dependan de la convocatoria vigente.
 5. Responde siempre en español cálido y claro.`;
 
 interface HistoryTurn {
   role: "user" | "model";
   parts: Array<{ text: string }>;
-}
-
-interface GroundingSource {
-  title: string;
-  url: string;
-}
-
-function extractSources(response: unknown): GroundingSource[] {
-  const r = response as {
-    candidates?: Array<{
-      groundingMetadata?: {
-        groundingChunks?: Array<{
-          web?: { uri?: string; title?: string };
-        }>;
-      };
-    }>;
-  };
-  const chunks = r?.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-  const seen = new Set<string>();
-  const sources: GroundingSource[] = [];
-
-  for (const chunk of chunks) {
-    const uri = chunk?.web?.uri;
-    if (!uri || seen.has(uri)) continue;
-    seen.add(uri);
-    sources.push({
-      title: chunk?.web?.title || uri,
-      url: uri,
-    });
-  }
-  return sources.slice(0, 5);
 }
 
 function buildSystemPrompt(stateContext?: string, levelContext?: string, voiceMode = false): string {
@@ -96,6 +65,25 @@ function buildSystemPrompt(stateContext?: string, levelContext?: string, voiceMo
   return extras.length > 0
     ? `${BASE_SYSTEM_PROMPT}\n\nContexto adicional:\n${extras.join("\n")}`
     : BASE_SYSTEM_PROMPT;
+}
+
+function formatGeminiError(error: unknown): { status: number; details: string } {
+  const raw = error instanceof Error ? error.message : "Error inesperado en el servidor";
+  if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes('"code":429')) {
+    return {
+      status: 429,
+      details:
+        "Se alcanzó el límite de cuota de la API de Gemini (429 RESOURCE_EXHAUSTED). Verifica tu plan o selecciona una clave de API con facturación habilitada en Settings > Secrets.",
+    };
+  }
+  if (raw.includes("PERMISSION_DENIED") || raw.includes("API_KEY_INVALID") || raw.includes('"code":403')) {
+    return {
+      status: 403,
+      details:
+        "La clave de API de Gemini no tiene permisos o no es válida. Verifica GEMINI_API_KEY en Settings > Secrets.",
+    };
+  }
+  return { status: 500, details: raw };
 }
 
 app.use(express.json({ limit: "2mb" }));
@@ -141,17 +129,16 @@ app.post("/api/chat/text", async (req, res) => {
       contents: [...safeHistory, { role: "user", parts: [{ text: cleanMessage }] }],
       config: {
         systemInstruction: buildSystemPrompt(stateContext, levelContext, false),
-        tools: [{ googleSearch: {} }],
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     });
 
-    const reply = response.text?.trim() || "No pude generar una respuesta clara. ¿Podrías reformular tu duda?";
-    const sources = extractSources(response);
+    const reply =
+      response.text?.trim() || "No pude generar una respuesta clara. ¿Podrías reformular tu duda?";
 
     res.json({
       reply,
-      sources,
+      sources: [],
       updatedHistory: [
         ...safeHistory,
         { role: "user", parts: [{ text: cleanMessage }] },
@@ -160,10 +147,10 @@ app.post("/api/chat/text", async (req, res) => {
     });
   } catch (error) {
     console.error("Error en /api/chat/text:", error);
-    const errMsg = error instanceof Error ? error.message : "Error inesperado en el servidor";
-    res.status(500).json({
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({
       error: "No se pudo procesar tu consulta con Gemini.",
-      details: errMsg,
+      details: formatted.details,
     });
   }
 });
@@ -187,8 +174,10 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
       }
     }
 
-    const stateContext = typeof req.body?.stateContext === "string" ? req.body.stateContext : undefined;
-    const levelContext = typeof req.body?.levelContext === "string" ? req.body.levelContext : undefined;
+    const stateContext =
+      typeof req.body?.stateContext === "string" ? req.body.stateContext : undefined;
+    const levelContext =
+      typeof req.body?.levelContext === "string" ? req.body.levelContext : undefined;
 
     const ai = getAiClient();
     const audioBase64 = req.file.buffer.toString("base64");
@@ -215,28 +204,29 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
     const transcript = transcriptionResponse.text?.trim() || "";
     if (!transcript || transcript === "[Audio sin voz clara]") {
       return res.status(422).json({
-        error: "No logré escuchar tu voz con claridad. Mantén presionado el botón e intenta hablar cerca del micrófono.",
+        error:
+          "No logré escuchar tu voz con claridad. Mantén presionado el botón e intenta hablar cerca del micrófono.",
       });
     }
 
-    // Paso 2: Respuesta educativa fundamentada con Google Search
+    // Paso 2: Respuesta educativa clara
     const answerResponse = await ai.models.generateContent({
       model: "gemini-4-hydrogen",
       contents: [...safeHistory, { role: "user", parts: [{ text: transcript }] }],
       config: {
         systemInstruction: buildSystemPrompt(stateContext, levelContext, true),
-        tools: [{ googleSearch: {} }],
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     });
 
-    const reply = answerResponse.text?.trim() || "Escuché tu duda, pero no logré armar una respuesta. Intenta preguntarme de nuevo.";
-    const sources = extractSources(answerResponse);
+    const reply =
+      answerResponse.text?.trim() ||
+      "Escuché tu duda, pero no logré armar una respuesta. Intenta preguntarme de nuevo.";
 
     res.json({
       transcript,
       reply,
-      sources,
+      sources: [],
       updatedHistory: [
         ...safeHistory,
         { role: "user", parts: [{ text: transcript }] },
@@ -245,10 +235,10 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
     });
   } catch (error) {
     console.error("Error en /api/chat/audio:", error);
-    const errMsg = error instanceof Error ? error.message : "Error inesperado procesando audio";
-    res.status(500).json({
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({
       error: "No se pudo procesar tu nota de voz.",
-      details: errMsg,
+      details: formatted.details,
     });
   }
 });
@@ -305,10 +295,10 @@ app.post("/api/tts", async (req, res) => {
     });
   } catch (error) {
     console.error("Error en /api/tts:", error);
-    const errMsg = error instanceof Error ? error.message : "Error generando audio";
-    res.status(500).json({
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({
       error: "No se pudo generar el audio de lectura.",
-      details: errMsg,
+      details: formatted.details,
     });
   }
 });
