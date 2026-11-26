@@ -4,7 +4,7 @@ import fs from "fs";
 import multer from "multer";
 import path from "path";
 import { fileURLToPath } from "url";
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,7 +17,10 @@ const upload = multer({
   limits: { fileSize: 12 * 1024 * 1024 },
 });
 
-function getAiClient(): GoogleGenAI {
+type ConversationLanguage = "auto" | "espanol" | "maya" | "nahuatl";
+type DetectedLanguage = "espanol" | "maya" | "nahuatl";
+
+function getAiClient(apiVersion = "v1beta"): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error(
@@ -26,6 +29,7 @@ function getAiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
+    apiVersion,
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",
@@ -42,14 +46,50 @@ Reglas de comunicación:
 2. Si un documento o pago suele confundir, da un consejo práctico concreto (por ejemplo: revisar que el nombre coincida letra por letra entre acta y CURP, o guardar el comprobante bancario).
 3. Si el trámite depende del estado o institución y el estudiante no lo indicó, pregúntale amablemente de qué estado o escuela es para orientarlo mejor.
 4. Indica siempre los portales oficiales correspondientes (.gob.mx o sitios universitarios públicos) y aclara cuando las fechas dependan de la convocatoria vigente.
-5. Responde siempre en español cálido y claro.`;
+5. Detección automática de idioma y conversación en Maya, Náhuatl o Español:
+   - Detecta automáticamente el idioma en el que te escribe o habla el estudiante en su último mensaje: Maya yucateco (Maaya t'aan), Náhuatl (Nāhuatl) o Español.
+   - Si el estudiante escribe o habla en Maya (Maaya t'aan), responde íntegramente en Maya yucateco claro, natural y respetuoso, e indica detectedLanguage="maya".
+   - Si el estudiante escribe o habla en Náhuatl (Nāhuatl), responde íntegramente en Náhuatl claro, natural y respetuoso, e indica detectedLanguage="nahuatl".
+   - Si el estudiante escribe o habla en Español, responde en Español cálido y claro, e indica detectedLanguage="espanol".
+   - Si el estudiante pide explícitamente conversar o que le respondas en Maya o en Náhuatl, cambia inmediatamente a ese idioma.
+   - Conserva sin traducir únicamente siglas o nombres propios oficiales necesarios para el trámite (por ejemplo: CURP, gob.mx/curp, SEP, Beca Benito Juárez).`;
+
+const MULTILINGUAL_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    detectedLanguage: {
+      type: Type.STRING,
+      enum: ["espanol", "maya", "nahuatl"],
+      description:
+        "Idioma detectado en la entrada del estudiante (o idioma solicitado): 'maya' para Maya/Maaya t'aan, 'nahuatl' para Náhuatl, 'espanol' para Español.",
+    },
+    reply: {
+      type: Type.STRING,
+      description:
+        "Respuesta completa en Markdown claro y accesible (usando pasos numerados cuando aplique), redactada completamente en el idioma indicado en detectedLanguage.",
+    },
+  },
+  required: ["detectedLanguage", "reply"],
+};
 
 interface HistoryTurn {
   role: "user" | "model";
   parts: Array<{ text: string }>;
 }
 
-function buildSystemPrompt(stateContext?: string, levelContext?: string, voiceMode = false): string {
+function normalizeLanguagePreference(value: unknown): ConversationLanguage {
+  if (value === "maya" || value === "nahuatl" || value === "espanol") {
+    return value;
+  }
+  return "auto";
+}
+
+function buildSystemPrompt(
+  stateContext?: string,
+  levelContext?: string,
+  voiceMode = false,
+  languagePreference: ConversationLanguage = "auto"
+): string {
   const extras: string[] = [];
   if (stateContext && stateContext !== "Cualquier estado") {
     extras.push(`Estado de referencia del estudiante: ${stateContext}, México.`);
@@ -57,14 +97,63 @@ function buildSystemPrompt(stateContext?: string, levelContext?: string, voiceMo
   if (levelContext && levelContext !== "General") {
     extras.push(`Nivel o área de interés: ${levelContext}.`);
   }
+  if (languagePreference === "maya") {
+    extras.push(
+      "Preferencia explícita de idioma: responde íntegramente en Maya yucateco (Maaya t'aan) y establece detectedLanguage='maya'."
+    );
+  } else if (languagePreference === "nahuatl") {
+    extras.push(
+      "Preferencia explícita de idioma: responde íntegramente en Náhuatl (Nāhuatl) y establece detectedLanguage='nahuatl'."
+    );
+  } else if (languagePreference === "espanol") {
+    extras.push(
+      "Preferencia explícita de idioma: responde en Español y establece detectedLanguage='espanol'."
+    );
+  } else {
+    extras.push(
+      "Modo de idioma automático: detecta si la entrada está en Maya, Náhuatl o Español, y responde exactamente en ese mismo idioma."
+    );
+  }
   if (voiceMode) {
     extras.push(
       "Esta respuesta podrá ser escuchada en voz alta. Redáctala con frases claras, cálidas y directas, evitando tablas complejas o símbolos raros."
     );
   }
-  return extras.length > 0
-    ? `${BASE_SYSTEM_PROMPT}\n\nContexto adicional:\n${extras.join("\n")}`
-    : BASE_SYSTEM_PROMPT;
+  return `${BASE_SYSTEM_PROMPT}\n\nContexto adicional:\n${extras.join("\n")}`;
+}
+
+function parseStructuredReply(
+  rawText: string | undefined,
+  fallbackLanguage: ConversationLanguage
+): { detectedLanguage: DetectedLanguage; reply: string } {
+  const defaultLang: DetectedLanguage =
+    fallbackLanguage === "auto" ? "espanol" : fallbackLanguage;
+  const trimmed = rawText?.trim() || "";
+  if (!trimmed) {
+    return {
+      detectedLanguage: defaultLang,
+      reply: "No pude generar una respuesta clara. ¿Podrías reformular tu duda?",
+    };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      detectedLanguage?: string;
+      reply?: string;
+    };
+    const lang: DetectedLanguage =
+      parsed.detectedLanguage === "maya" ||
+      parsed.detectedLanguage === "nahuatl" ||
+      parsed.detectedLanguage === "espanol"
+        ? parsed.detectedLanguage
+        : defaultLang;
+    const reply =
+      typeof parsed.reply === "string" && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : trimmed;
+    return { detectedLanguage: lang, reply };
+  } catch {
+    return { detectedLanguage: defaultLang, reply: trimmed };
+  }
 }
 
 function formatGeminiError(error: unknown): { status: number; details: string } {
@@ -76,7 +165,11 @@ function formatGeminiError(error: unknown): { status: number; details: string } 
         "Se alcanzó el límite de cuota de la API de Gemini (429 RESOURCE_EXHAUSTED). Verifica tu plan o selecciona una clave de API con facturación habilitada en Settings > Secrets.",
     };
   }
-  if (raw.includes("PERMISSION_DENIED") || raw.includes("API_KEY_INVALID") || raw.includes('"code":403')) {
+  if (
+    raw.includes("PERMISSION_DENIED") ||
+    raw.includes("API_KEY_INVALID") ||
+    raw.includes('"code":403')
+  ) {
     return {
       status: 403,
       details:
@@ -97,6 +190,7 @@ app.get("/api/health", (_req, res) => {
       transcribe: "gemini-3.5-transcribe",
       tts: "gemini-3.8-flash-lite-tts",
     },
+    supportedLanguages: ["espanol", "maya", "nahuatl"],
     apiKeyConfigured: Boolean(process.env.GEMINI_API_KEY),
     timestamp: new Date().toISOString(),
   });
@@ -109,11 +203,13 @@ app.post("/api/chat/text", async (req, res) => {
       history = [],
       stateContext,
       levelContext,
+      languagePreference,
     } = req.body as {
       message?: string;
       history?: HistoryTurn[];
       stateContext?: string;
       levelContext?: string;
+      languagePreference?: string;
     };
 
     if (!message || typeof message !== "string" || !message.trim()) {
@@ -122,22 +218,25 @@ app.post("/api/chat/text", async (req, res) => {
 
     const cleanMessage = message.trim();
     const safeHistory = Array.isArray(history) ? history.slice(-12) : [];
+    const safeLang = normalizeLanguagePreference(languagePreference);
 
     const ai = getAiClient();
     const response = await ai.models.generateContent({
       model: "gemini-4-hydrogen",
       contents: [...safeHistory, { role: "user", parts: [{ text: cleanMessage }] }],
       config: {
-        systemInstruction: buildSystemPrompt(stateContext, levelContext, false),
+        systemInstruction: buildSystemPrompt(stateContext, levelContext, false, safeLang),
+        responseMimeType: "application/json",
+        responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     });
 
-    const reply =
-      response.text?.trim() || "No pude generar una respuesta clara. ¿Podrías reformular tu duda?";
+    const { detectedLanguage, reply } = parseStructuredReply(response.text, safeLang);
 
     res.json({
       reply,
+      detectedLanguage,
       sources: [],
       updatedHistory: [
         ...safeHistory,
@@ -178,12 +277,13 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
       typeof req.body?.stateContext === "string" ? req.body.stateContext : undefined;
     const levelContext =
       typeof req.body?.levelContext === "string" ? req.body.levelContext : undefined;
+    const safeLang = normalizeLanguagePreference(req.body?.languagePreference);
 
     const ai = getAiClient();
     const audioBase64 = req.file.buffer.toString("base64");
-    const mimeType = req.file.mimetype || "audio/webm";
+    const mimeType = (req.file.mimetype || "audio/webm").split(";")[0].trim() || "audio/webm";
 
-    // Paso 1: Transcripción precisa con gemini-3.5-transcribe
+    // Paso 1: Transcripción multilingüe (Español, Maya o Náhuatl) sin traducir
     const transcriptionResponse = await ai.models.generateContent({
       model: "gemini-3.5-transcribe",
       contents: {
@@ -195,7 +295,7 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
             },
           },
           {
-            text: "Transcribe exactamente lo que dice la persona en español. Si no se escucha habla clara, responde únicamente: [Audio sin voz clara].",
+            text: "Transcribe exactamente lo que dice la persona respetando su idioma original (Español, Maya yucateco / Maaya t'aan o Náhuatl). NO traduzcas al español si habla en maya o náhuatl. Si no se escucha habla clara, responde únicamente: [Audio sin voz clara].",
           },
         ],
       },
@@ -209,23 +309,24 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
       });
     }
 
-    // Paso 2: Respuesta educativa clara
+    // Paso 2: Respuesta educativa clara en el idioma detectado o solicitado
     const answerResponse = await ai.models.generateContent({
       model: "gemini-4-hydrogen",
       contents: [...safeHistory, { role: "user", parts: [{ text: transcript }] }],
       config: {
-        systemInstruction: buildSystemPrompt(stateContext, levelContext, true),
+        systemInstruction: buildSystemPrompt(stateContext, levelContext, true, safeLang),
+        responseMimeType: "application/json",
+        responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     });
 
-    const reply =
-      answerResponse.text?.trim() ||
-      "Escuché tu duda, pero no logré armar una respuesta. Intenta preguntarme de nuevo.";
+    const { detectedLanguage, reply } = parseStructuredReply(answerResponse.text, safeLang);
 
     res.json({
       transcript,
       reply,
+      detectedLanguage,
       sources: [],
       updatedHistory: [
         ...safeHistory,
@@ -245,7 +346,10 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
 
 app.post("/api/tts", async (req, res) => {
   try {
-    const { text } = req.body as { text?: string };
+    const { text, language } = req.body as {
+      text?: string;
+      language?: DetectedLanguage;
+    };
     if (!text || typeof text !== "string" || !text.trim()) {
       return res.status(400).json({ error: 'Falta el campo "text".' });
     }
@@ -258,6 +362,13 @@ app.post("/api/tts", async (req, res) => {
       .trim()
       .slice(0, 1800);
 
+    const styleByLanguage =
+      language === "maya"
+        ? "Warm, patient, clear educational mentor speaking in Yucatec Maya"
+        : language === "nahuatl"
+        ? "Warm, patient, clear educational mentor speaking in Nahuatl"
+        : "Warm, patient, clear Mexican Spanish educational mentor";
+
     const ai = getAiClient();
     const response = await ai.models.generateContent({
       model: "gemini-3.8-flash-lite-tts",
@@ -268,7 +379,7 @@ app.post("/api/tts", async (req, res) => {
             {
               text: spokenText,
               speechMetadata: {
-                style: "Warm, patient, clear Mexican Spanish educational mentor",
+                style: styleByLanguage,
               },
             },
           ],
@@ -302,6 +413,44 @@ app.post("/api/tts", async (req, res) => {
     });
   }
 });
+
+// Garantizar que ninguna petición o error en /api/* caiga al catch-all HTML de Vite/SPA
+app.use("/api", (_req, res) => {
+  res.status(404).json({
+    error: "Ruta de API no encontrada.",
+    details: "La ruta solicitada bajo /api no existe.",
+  });
+});
+
+app.use(
+  "/api",
+  (
+    err: unknown,
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction
+  ) => {
+    console.error("Error no controlado en /api:", err);
+    if (err instanceof multer.MulterError) {
+      const msg =
+        err.code === "LIMIT_FILE_SIZE"
+          ? "La grabación de audio supera el tamaño máximo permitido (12 MB)."
+          : `Error al recibir el archivo de audio (${err.message}).`;
+      return res.status(400).json({ error: msg, details: err.message });
+    }
+    if (err instanceof SyntaxError && "body" in err) {
+      return res.status(400).json({
+        error: "El cuerpo JSON de la petición es inválido.",
+        details: err.message,
+      });
+    }
+    const formatted = formatGeminiError(err);
+    return res.status(formatted.status).json({
+      error: "Error interno en el servidor de API.",
+      details: formatted.details,
+    });
+  }
+);
 
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {

@@ -2,6 +2,10 @@ export type InputMode = "texto" | "voz";
 
 export type AppView = "prototipo" | "tramites" | "documentacion";
 
+export type ConversationLanguage = "auto" | "espanol" | "maya" | "nahuatl";
+
+export type DetectedLanguage = "espanol" | "maya" | "nahuatl";
+
 export interface GroundingSource {
   title: string;
   url: string;
@@ -18,6 +22,7 @@ export interface ChatMessage {
   text: string;
   mode: InputMode;
   timestamp: string;
+  detectedLanguage?: DetectedLanguage;
   sources?: GroundingSource[];
   isError?: boolean;
 }

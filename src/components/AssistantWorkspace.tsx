@@ -22,8 +22,38 @@ import {
   MEXICAN_STATES,
   TRAMITES_DATA,
 } from "../data/tramites";
-import { ChatMessage, HistoryTurn, InputMode, TramiteItem } from "../types";
+import {
+  ChatMessage,
+  ConversationLanguage,
+  DetectedLanguage,
+  HistoryTurn,
+  InputMode,
+  TramiteItem,
+} from "../types";
 import { MarkdownMessage } from "./MarkdownMessage";
+
+const LANGUAGE_LABELS: Record<DetectedLanguage, string> = {
+  espanol: "Español",
+  maya: "Maya (Maaya t'aan)",
+  nahuatl: "Náhuatl",
+};
+
+const INDIGENOUS_SAMPLE_PROMPTS: Array<{
+  id: string;
+  languageLabel: string;
+  prompt: string;
+}> = [
+  {
+    id: "sample-maya",
+    languageLabel: "Maya",
+    prompt: "Bix a beel, ¿bix je'el in jóok'sik in CURP?",
+  },
+  {
+    id: "sample-nahuatl",
+    languageLabel: "Náhuatl",
+    prompt: "Cualli tonalli, ¿quenijkatsaj uelis nikisas noCURP?",
+  },
+];
 
 interface AssistantWorkspaceProps {
   pendingTramite: TramiteItem | null;
@@ -57,6 +87,42 @@ function formatTimeNow(): string {
   });
 }
 
+async function parseApiResponse<T>(res: Response): Promise<T> {
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
+  const rawText = await res.text();
+
+  if (!contentType.includes("application/json")) {
+    const trimmed = rawText.trim();
+    const isHtml =
+      contentType.includes("text/html") ||
+      trimmed.startsWith("<!doctype") ||
+      trimmed.startsWith("<html") ||
+      trimmed.startsWith("<");
+    const readableMessage = isHtml
+      ? `El servidor devolvió una página HTML en lugar de una respuesta JSON (HTTP ${res.status}). Verifica que el servidor de Tu Puente esté activo en el puerto 3000.`
+      : trimmed.slice(0, 240) ||
+        `El servidor respondió con un formato inesperado (HTTP ${res.status}).`;
+    throw new Error(readableMessage);
+  }
+
+  let parsed: T & { error?: string; details?: string };
+  try {
+    parsed = JSON.parse(rawText) as T & { error?: string; details?: string };
+  } catch {
+    throw new Error(
+      `No se pudo interpretar la respuesta JSON del servidor (HTTP ${res.status}).`
+    );
+  }
+
+  if (!res.ok) {
+    throw new Error(
+      parsed.details || parsed.error || `Error del servidor (HTTP ${res.status}).`
+    );
+  }
+
+  return parsed;
+}
+
 export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
   pendingTramite,
   onClearPendingTramite,
@@ -66,6 +132,8 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
   const [inputMode, setInputMode] = useState<InputMode>("texto");
   const [selectedState, setSelectedState] = useState<string>("Cualquier estado");
   const [selectedLevel, setSelectedLevel] = useState<string>("General");
+  const [selectedLanguage, setSelectedLanguage] =
+    useState<ConversationLanguage>("auto");
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [history, setHistory] = useState<HistoryTurn[]>([]);
@@ -141,7 +209,11 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     setTextInput("");
   }
 
-  async function speakText(messageId: string, text: string) {
+  async function speakText(
+    messageId: string,
+    text: string,
+    language?: DetectedLanguage
+  ) {
     if (playingMessageId === messageId) {
       stopCurrentAudio();
       return;
@@ -154,24 +226,23 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, language }),
       });
 
-      if (res.ok) {
-        const data = (await res.json()) as {
-          audioBase64?: string;
-          mimeType?: string;
-        };
-        if (data.audioBase64) {
-          const audio = new Audio(
-            `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`
-          );
-          activeAudioRef.current = audio;
-          audio.onended = () => setPlayingMessageId(null);
-          audio.onerror = () => setPlayingMessageId(null);
-          await audio.play();
-          return;
-        }
+      const data = await parseApiResponse<{
+        audioBase64?: string;
+        mimeType?: string;
+      }>(res);
+
+      if (data.audioBase64) {
+        const audio = new Audio(
+          `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`
+        );
+        activeAudioRef.current = audio;
+        audio.onended = () => setPlayingMessageId(null);
+        audio.onerror = () => setPlayingMessageId(null);
+        await audio.play();
+        return;
       }
     } catch {
       // Fallback al sintetizador del navegador si la ruta TTS falla
@@ -217,14 +288,16 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
           history,
           stateContext: selectedState,
           levelContext: selectedLevel,
+          languagePreference: selectedLanguage,
         }),
       });
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.details || data.error || "Error al conectar con el servidor.");
-      }
+      const data = await parseApiResponse<{
+        reply: string;
+        detectedLanguage?: DetectedLanguage;
+        sources?: ChatMessage["sources"];
+        updatedHistory?: HistoryTurn[];
+      }>(res);
 
       const assistantMsg: ChatMessage = {
         id: `a-${Date.now()}`,
@@ -232,6 +305,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
         text: data.reply,
         mode: "texto",
         timestamp: formatTimeNow(),
+        detectedLanguage: data.detectedLanguage,
         sources: data.sources,
       };
 
@@ -312,7 +386,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       setIsRecording(true);
       setRecordingSeconds(0);
 
@@ -344,10 +418,18 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     setVoiceError(null);
 
     const formData = new FormData();
-    formData.append("audio", audioBlob, "consulta.webm");
+    const ext = audioBlob.type.includes("mp4")
+      ? "mp4"
+      : audioBlob.type.includes("ogg")
+      ? "ogg"
+      : audioBlob.type.includes("wav")
+      ? "wav"
+      : "webm";
+    formData.append("audio", audioBlob, `consulta.${ext}`);
     formData.append("history", JSON.stringify(history));
     formData.append("stateContext", selectedState);
     formData.append("levelContext", selectedLevel);
+    formData.append("languagePreference", selectedLanguage);
 
     try {
       const res = await fetch("/api/chat/audio", {
@@ -355,11 +437,13 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
         body: formData,
       });
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.details || data.error || "Error al procesar tu nota de voz.");
-      }
+      const data = await parseApiResponse<{
+        transcript?: string;
+        reply: string;
+        detectedLanguage?: DetectedLanguage;
+        sources?: ChatMessage["sources"];
+        updatedHistory?: HistoryTurn[];
+      }>(res);
 
       const userMsg: ChatMessage = {
         id: `uv-${Date.now()}`,
@@ -376,6 +460,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
         text: data.reply,
         mode: "voz",
         timestamp: formatTimeNow(),
+        detectedLanguage: data.detectedLanguage,
         sources: data.sources,
       };
 
@@ -385,7 +470,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
       }
 
       if (autoSpeakVoice && data.reply) {
-        void speakText(assistantId, data.reply);
+        void speakText(assistantId, data.reply, data.detectedLanguage);
       }
     } catch (err) {
       const errMsg =
@@ -517,8 +602,8 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
         </button>
       </div>
 
-      {/* Contexto regional rápido */}
-      <div className="px-4 sm:px-5 py-3 bg-[#FAF8F5] border-b border-stone-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      {/* Contexto regional y de idioma */}
+      <div className="px-4 sm:px-5 py-3 bg-[#FAF8F5] border-b border-stone-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <label className="flex items-center justify-between gap-2 text-xs text-stone-600 bg-white border border-stone-200 rounded-xl px-3 py-2">
           <span className="font-semibold text-stone-700 shrink-0">Estado:</span>
           <select
@@ -548,6 +633,22 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
             ))}
           </select>
         </label>
+
+        <label className="flex items-center justify-between gap-2 text-xs text-stone-600 bg-white border border-stone-200 rounded-xl px-3 py-2">
+          <span className="font-semibold text-stone-700 shrink-0">Idioma:</span>
+          <select
+            value={selectedLanguage}
+            onChange={(e) =>
+              setSelectedLanguage(e.target.value as ConversationLanguage)
+            }
+            className="bg-transparent text-stone-900 font-medium focus:outline-none text-right min-w-0 truncate cursor-pointer"
+          >
+            <option value="auto">Detectar (ES / Maya / Náhuatl)</option>
+            <option value="espanol">Español</option>
+            <option value="maya">Maya (Maaya t'aan)</option>
+            <option value="nahuatl">Náhuatl</option>
+          </select>
+        </label>
       </div>
 
       {/* Historial de conversación */}
@@ -562,7 +663,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
               ¡Hola! Soy Tu Puente, tu guía de trámites escolares.
             </p>
             <p className="text-sm text-stone-600 leading-relaxed">
-              Puedo explicarte paso a paso cómo sacar tu CURP, pedir tu Acta de Nacimiento, inscribirte a la preparatoria o universidad, solicitar becas o entender un formato de pago.
+              Puedes preguntarme en <strong>Español</strong>, <strong>Maya</strong> o <strong>Náhuatl</strong>. Detecto tu idioma automáticamente para responderte igual, paso a paso, sobre tu CURP, Acta de Nacimiento, inscripciones o becas.
             </p>
             <div className="pt-1 flex flex-wrap gap-2">
               {TRAMITES_DATA.slice(0, 3).map((t) => (
@@ -579,6 +680,31 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                   <span>{t.shortLabel}</span>
                 </button>
               ))}
+            </div>
+            <div className="pt-2 border-t border-stone-100 space-y-1.5">
+              <p className="text-xs font-semibold text-stone-500">
+                Prueba conversar en Maya o Náhuatl:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {INDIGENOUS_SAMPLE_PROMPTS.map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedLanguage("auto");
+                      void sendTextMessage(sample.prompt);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#FAF8F5] hover:bg-stone-100 text-stone-800 border border-stone-200 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <span className="font-bold text-[#226628]">
+                      {sample.languageLabel}:
+                    </span>
+                    <span className="truncate max-w-[240px]">
+                      {sample.prompt}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         ) : (
@@ -615,14 +741,20 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                       ? msg.mode === "voz"
                         ? `Nota de voz · ${msg.timestamp}`
                         : `Tú · ${msg.timestamp}`
-                      : `Tu Puente · ${msg.timestamp}`}
+                      : `Tu Puente · ${msg.timestamp}${
+                          msg.detectedLanguage
+                            ? ` · ${LANGUAGE_LABELS[msg.detectedLanguage]}`
+                            : ""
+                        }`}
                   </span>
 
                   {!isUser && !msg.isError && (
                     <>
                       <button
                         type="button"
-                        onClick={() => void speakText(msg.id, msg.text)}
+                        onClick={() =>
+                          void speakText(msg.id, msg.text, msg.detectedLanguage)
+                        }
                         className="inline-flex items-center gap-1 font-semibold text-[#226628] hover:text-[#184D1D] cursor-pointer"
                       >
                         {isPlaying ? (
@@ -686,7 +818,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
             type="text"
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
-            placeholder="Escribe tu pregunta (ej. ¿Cómo saco mi CURP?)"
+            placeholder="Escribe en español, maya o náhuatl (ej. Bix je'el in jóok'sik in CURP?)"
             disabled={isLoading}
             className="flex-1 min-w-0 px-4 py-3 text-sm bg-[#FAF8F5] border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C8195B]/30 focus:border-[#C8195B]"
           />
