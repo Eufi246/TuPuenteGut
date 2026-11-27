@@ -156,19 +156,176 @@ function parseStructuredReply(
   }
 }
 
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return "Error inesperado en el servidor";
+  }
+}
+
+function isQuotaOrRateLimitError(error: unknown): boolean {
+  const raw = getErrorMessage(error);
+  return (
+    raw.includes("RESOURCE_EXHAUSTED") ||
+    raw.includes('"code":429') ||
+    raw.includes("429")
+  );
+}
+
+function isDailyQuotaError(error: unknown): boolean {
+  const raw = getErrorMessage(error);
+  return (
+    raw.includes("PerDay") ||
+    raw.includes("requests per day") ||
+    raw.includes("FreeTier")
+  );
+}
+
+function isTransientError(error: unknown): boolean {
+  const raw = getErrorMessage(error);
+  return (
+    raw.includes("UNAVAILABLE") ||
+    raw.includes('"code":503') ||
+    raw.includes('"code":500') ||
+    raw.includes("ECONNRESET") ||
+    raw.includes("ETIMEDOUT")
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateChatWithFallback(params: {
+  ai: GoogleGenAI;
+  contents: Array<HistoryTurn | { role: "user"; parts: Array<{ text: string }> }>;
+  systemInstruction: string;
+}) {
+  const { ai, contents, systemInstruction } = params;
+  const primaryModel = "gemini-4-hydrogen";
+  const fallbackModel = "gemini-3.1-flash-lite";
+
+  try {
+    return await ai.models.generateContent({
+      model: primaryModel,
+      contents,
+      config: {
+        systemInstruction,
+        responseMimeType: "application/json",
+        responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+  } catch (primaryError) {
+    const quotaHit = isQuotaOrRateLimitError(primaryError);
+    const transientHit = isTransientError(primaryError);
+
+    if (transientHit || (quotaHit && !isDailyQuotaError(primaryError))) {
+      await sleep(900);
+      try {
+        return await ai.models.generateContent({
+          model: primaryModel,
+          contents,
+          config: {
+            systemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+      } catch (retryError) {
+        if (!isQuotaOrRateLimitError(retryError) && !isTransientError(retryError)) {
+          throw retryError;
+        }
+      }
+    } else if (!quotaHit) {
+      throw primaryError;
+    }
+
+    console.warn(
+      `Modelo principal ${primaryModel} sin cuota disponible; usando respaldo ${fallbackModel}.`
+    );
+
+    return await ai.models.generateContent({
+      model: fallbackModel,
+      contents,
+      config: {
+        systemInstruction,
+        responseMimeType: "application/json",
+        responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
+      },
+    });
+  }
+}
+
+async function transcribeAudioWithFallback(params: {
+  ai: GoogleGenAI;
+  mimeType: string;
+  audioBase64: string;
+}) {
+  const { ai, mimeType, audioBase64 } = params;
+  const parts = [
+    {
+      inlineData: {
+        mimeType,
+        data: audioBase64,
+      },
+    },
+    {
+      text: "Transcribe exactamente lo que dice la persona respetando su idioma original (Español, Maya yucateco / Maaya t'aan o Náhuatl). NO traduzcas al español si habla en maya o náhuatl. Si no se escucha habla clara, responde únicamente: [Audio sin voz clara].",
+    },
+  ];
+
+  try {
+    return await ai.models.generateContent({
+      model: "gemini-3.5-transcribe",
+      contents: { parts },
+    });
+  } catch (primaryError) {
+    if (isTransientError(primaryError)) {
+      await sleep(800);
+      try {
+        return await ai.models.generateContent({
+          model: "gemini-3.5-transcribe",
+          contents: { parts },
+        });
+      } catch (retryError) {
+        if (!isQuotaOrRateLimitError(retryError)) {
+          throw retryError;
+        }
+      }
+    } else if (!isQuotaOrRateLimitError(primaryError)) {
+      throw primaryError;
+    }
+
+    console.warn(
+      "Modelo gemini-3.5-transcribe sin cuota disponible; usando respaldo gemini-3.1-flash-lite para transcripción."
+    );
+
+    return await ai.models.generateContent({
+      model: "gemini-3.1-flash-lite",
+      contents: { parts },
+    });
+  }
+}
+
 function formatGeminiError(error: unknown): { status: number; details: string } {
-  const raw = error instanceof Error ? error.message : "Error inesperado en el servidor";
-  if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes('"code":429')) {
+  const raw = getErrorMessage(error);
+  if (isQuotaOrRateLimitError(error)) {
     return {
       status: 429,
       details:
-        "Se alcanzó el límite de cuota de la API de Gemini (429 RESOURCE_EXHAUSTED). Verifica tu plan o selecciona una clave de API con facturación habilitada en Settings > Secrets.",
+        "Se alcanzó el límite de cuota gratuita de la API de Gemini (429 RESOURCE_EXHAUSTED). Espera unos minutos o configura una clave de API con facturación habilitada en Settings > Secrets para ampliar tu cuota.",
     };
   }
   if (
     raw.includes("PERMISSION_DENIED") ||
     raw.includes("API_KEY_INVALID") ||
-    raw.includes('"code":403')
+    raw.includes('"code":403') ||
+    raw.includes('"code":400')
   ) {
     return {
       status: 403,
@@ -221,15 +378,10 @@ app.post("/api/chat/text", async (req, res) => {
     const safeLang = normalizeLanguagePreference(languagePreference);
 
     const ai = getAiClient();
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const response = await generateChatWithFallback({
+      ai,
       contents: [...safeHistory, { role: "user", parts: [{ text: cleanMessage }] }],
-      config: {
-        systemInstruction: buildSystemPrompt(stateContext, levelContext, false, safeLang),
-        responseMimeType: "application/json",
-        responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+      systemInstruction: buildSystemPrompt(stateContext, levelContext, false, safeLang),
     });
 
     const { detectedLanguage, reply } = parseStructuredReply(response.text, safeLang);
@@ -284,21 +436,10 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
     const mimeType = (req.file.mimetype || "audio/webm").split(";")[0].trim() || "audio/webm";
 
     // Paso 1: Transcripción multilingüe (Español, Maya o Náhuatl) sin traducir
-    const transcriptionResponse = await ai.models.generateContent({
-      model: "gemini-3.5-transcribe",
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType,
-              data: audioBase64,
-            },
-          },
-          {
-            text: "Transcribe exactamente lo que dice la persona respetando su idioma original (Español, Maya yucateco / Maaya t'aan o Náhuatl). NO traduzcas al español si habla en maya o náhuatl. Si no se escucha habla clara, responde únicamente: [Audio sin voz clara].",
-          },
-        ],
-      },
+    const transcriptionResponse = await transcribeAudioWithFallback({
+      ai,
+      mimeType,
+      audioBase64,
     });
 
     const transcript = transcriptionResponse.text?.trim() || "";
@@ -310,15 +451,10 @@ app.post("/api/chat/audio", upload.single("audio"), async (req, res) => {
     }
 
     // Paso 2: Respuesta educativa clara en el idioma detectado o solicitado
-    const answerResponse = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const answerResponse = await generateChatWithFallback({
+      ai,
       contents: [...safeHistory, { role: "user", parts: [{ text: transcript }] }],
-      config: {
-        systemInstruction: buildSystemPrompt(stateContext, levelContext, true, safeLang),
-        responseMimeType: "application/json",
-        responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+      systemInstruction: buildSystemPrompt(stateContext, levelContext, true, safeLang),
     });
 
     const { detectedLanguage, reply } = parseStructuredReply(answerResponse.text, safeLang);

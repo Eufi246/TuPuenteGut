@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import {
   Check,
   Copy,
@@ -87,40 +88,151 @@ function formatTimeNow(): string {
   });
 }
 
-async function parseApiResponse<T>(res: Response): Promise<T> {
-  const contentType = (res.headers.get("content-type") || "").toLowerCase();
-  const rawText = await res.text();
+const BASE_SYSTEM_PROMPT = `Eres "Tu Puente", un guía educativo cercano, paciente y respetuoso que apoya a jóvenes de comunidades indígenas en México.
+Tu objetivo es orientarlos sobre trámites educativos y de identidad: inscripción escolar (media superior y universidad), obtención de CURP, actas de nacimiento, becas (como Beca Universal Benito Juárez o Jóvenes Escribiendo el Futuro) y pagos de fichas o colegiaturas.
 
-  if (!contentType.includes("application/json")) {
-    const trimmed = rawText.trim();
-    const isHtml =
-      contentType.includes("text/html") ||
-      trimmed.startsWith("<!doctype") ||
-      trimmed.startsWith("<html") ||
-      trimmed.startsWith("<");
-    const readableMessage = isHtml
-      ? `El servidor devolvió una página HTML en lugar de una respuesta JSON (HTTP ${res.status}). Verifica que el servidor de Tu Puente esté activo en el puerto 3000.`
-      : trimmed.slice(0, 240) ||
-        `El servidor respondió con un formato inesperado (HTTP ${res.status}).`;
-    throw new Error(readableMessage);
+Reglas de comunicación:
+1. Explica en pasos numerados, cortos y muy claros, sin tecnicismos burocráticos innecesarios.
+2. Si un documento o pago suele confundir, da un consejo práctico concreto (por ejemplo: revisar que el nombre coincida letra por letra entre acta y CURP, o guardar el comprobante bancario).
+3. Si el trámite depende del estado o institución y el estudiante no lo indicó, pregúntale amablemente de qué estado o escuela es para orientarlo mejor.
+4. Indica siempre los portales oficiales correspondientes (.gob.mx o sitios universitarios públicos) y aclara cuando las fechas dependan de la convocatoria vigente.
+5. Detección automática de idioma y conversación en Maya, Náhuatl o Español:
+   - Detecta automáticamente el idioma en el que te escribe o habla el estudiante en su último mensaje: Maya yucateco (Maaya t'aan), Náhuatl (Nāhuatl) o Español.
+   - Si el estudiante escribe o habla en Maya (Maaya t'aan), responde íntegramente en Maya yucateco claro, natural y respetuoso, e indica detectedLanguage="maya".
+   - Si el estudiante escribe o habla en Náhuatl (Nāhuatl), responde íntegramente en Náhuatl claro, natural y respetuoso, e indica detectedLanguage="nahuatl".
+   - Si el estudiante escribe o habla en Español, responde en Español cálido y claro, e indica detectedLanguage="espanol".
+   - Si el estudiante pide explícitamente conversar o que le respondas en Maya o en Náhuatl, cambia inmediatamente a ese idioma.
+   - Conserva sin traducir únicamente siglas o nombres propios oficiales necesarios para el trámite (por ejemplo: CURP, gob.mx/curp, SEP, Beca Benito Juárez).`;
+
+const MULTILINGUAL_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    detectedLanguage: {
+      type: Type.STRING,
+      enum: ["espanol", "maya", "nahuatl"],
+      description:
+        "Idioma detectado en la entrada del estudiante (o idioma solicitado): 'maya' para Maya/Maaya t'aan, 'nahuatl' para Náhuatl, 'espanol' para Español.",
+    },
+    reply: {
+      type: Type.STRING,
+      description:
+        "Respuesta completa en Markdown claro y accesible (usando pasos numerados cuando aplique), redactada completamente en el idioma indicado en detectedLanguage.",
+    },
+  },
+  required: ["detectedLanguage", "reply"],
+};
+
+function getAiClient(apiVersion = "v1beta"): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "GEMINI_API_KEY no está configurada. Configúrala en Settings > Secrets o en tu archivo .env."
+    );
   }
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion,
+  });
+}
 
-  let parsed: T & { error?: string; details?: string };
+function buildSystemPrompt(
+  stateContext?: string,
+  levelContext?: string,
+  voiceMode = false,
+  languagePreference: ConversationLanguage = "auto"
+): string {
+  const extras: string[] = [];
+  if (stateContext && stateContext !== "Cualquier estado") {
+    extras.push(`Estado de referencia del estudiante: ${stateContext}, México.`);
+  }
+  if (levelContext && levelContext !== "General") {
+    extras.push(`Nivel o área de interés: ${levelContext}.`);
+  }
+  if (languagePreference === "maya") {
+    extras.push(
+      "Preferencia explícita de idioma: responde íntegramente en Maya yucateco (Maaya t'aan) y establece detectedLanguage='maya'."
+    );
+  } else if (languagePreference === "nahuatl") {
+    extras.push(
+      "Preferencia explícita de idioma: responde íntegramente en Náhuatl (Nāhuatl) y establece detectedLanguage='nahuatl'."
+    );
+  } else if (languagePreference === "espanol") {
+    extras.push(
+      "Preferencia explícita de idioma: responde en Español y establece detectedLanguage='espanol'."
+    );
+  } else {
+    extras.push(
+      "Modo de idioma automático: detecta si la entrada está en Maya, Náhuatl o Español, y responde exactamente en ese mismo idioma."
+    );
+  }
+  if (voiceMode) {
+    extras.push(
+      "Esta respuesta podrá ser escuchada en voz alta. Redáctala con frases claras, cálidas y directas, evitando tablas complejas o símbolos raros."
+    );
+  }
+  return `${BASE_SYSTEM_PROMPT}\n\nContexto adicional:\n${extras.join("\n")}`;
+}
+
+function parseStructuredReply(
+  rawText: string | undefined,
+  fallbackLanguage: ConversationLanguage
+): { detectedLanguage: DetectedLanguage; reply: string } {
+  const defaultLang: DetectedLanguage =
+    fallbackLanguage === "auto" ? "espanol" : fallbackLanguage;
+  const trimmed = rawText?.trim() || "";
+  if (!trimmed) {
+    return {
+      detectedLanguage: defaultLang,
+      reply:
+        "No pude generar una respuesta clara. ¿Podrías reformular tu duda?",
+    };
+  }
   try {
-    parsed = JSON.parse(rawText) as T & { error?: string; details?: string };
+    const parsed = JSON.parse(trimmed) as {
+      detectedLanguage?: string;
+      reply?: string;
+    };
+    const lang: DetectedLanguage =
+      parsed.detectedLanguage === "maya" ||
+      parsed.detectedLanguage === "nahuatl" ||
+      parsed.detectedLanguage === "espanol"
+        ? parsed.detectedLanguage
+        : defaultLang;
+    const reply =
+      typeof parsed.reply === "string" && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : trimmed;
+    return { detectedLanguage: lang, reply };
   } catch {
-    throw new Error(
-      `No se pudo interpretar la respuesta JSON del servidor (HTTP ${res.status}).`
-    );
+    return { detectedLanguage: defaultLang, reply: trimmed };
   }
+}
 
-  if (!res.ok) {
-    throw new Error(
-      parsed.details || parsed.error || `Error del servidor (HTTP ${res.status}).`
-    );
+function formatGeminiErrorMessage(error: unknown): string {
+  const raw =
+    error instanceof Error ? error.message : "Error inesperado al consultar Gemini.";
+  if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes('"code":429')) {
+    return "Se alcanzó el límite de cuota de la API de Gemini (429 RESOURCE_EXHAUSTED). Verifica tu plan o selecciona una clave de API con facturación habilitada en Settings > Secrets.";
   }
+  if (
+    raw.includes("PERMISSION_DENIED") ||
+    raw.includes("API_KEY_INVALID") ||
+    raw.includes('"code":403')
+  ) {
+    return "La clave de API de Gemini no tiene permisos o no es válida. Verifica GEMINI_API_KEY en Settings > Secrets.";
+  }
+  return raw;
+}
 
-  return parsed;
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
 }
 
 export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
@@ -223,29 +335,61 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     setPlayingMessageId(messageId);
 
     try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, language }),
-      });
+      const spokenText = text
+        .replace(/\*\*(.*?)\*\*/g, "$1")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/[#`>*_]/g, "")
+        .trim()
+        .slice(0, 1800);
 
-      const data = await parseApiResponse<{
-        audioBase64?: string;
-        mimeType?: string;
-      }>(res);
+      if (spokenText) {
+        const styleByLanguage =
+          language === "maya"
+            ? "Warm, patient, clear educational mentor speaking in Yucatec Maya"
+            : language === "nahuatl"
+            ? "Warm, patient, clear educational mentor speaking in Nahuatl"
+            : "Warm, patient, clear Mexican Spanish educational mentor";
 
-      if (data.audioBase64) {
-        const audio = new Audio(
-          `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`
-        );
-        activeAudioRef.current = audio;
-        audio.onended = () => setPlayingMessageId(null);
-        audio.onerror = () => setPlayingMessageId(null);
-        await audio.play();
-        return;
+        const ai = getAiClient("v1beta");
+        const response = await ai.models.generateContent({
+          model: "gemini-3.8-flash-lite-tts",
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: spokenText,
+                  speechMetadata: {
+                    style: styleByLanguage,
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: "Kore" },
+              },
+            },
+          },
+        });
+
+        const inlineAudio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        if (inlineAudio?.data) {
+          const audio = new Audio(
+            `data:${inlineAudio.mimeType || "audio/wav"};base64,${inlineAudio.data}`
+          );
+          activeAudioRef.current = audio;
+          audio.onended = () => setPlayingMessageId(null);
+          audio.onerror = () => setPlayingMessageId(null);
+          await audio.play();
+          return;
+        }
       }
     } catch {
-      // Fallback al sintetizador del navegador si la ruta TTS falla
+      // Fallback al sintetizador del navegador si la llamada TTS falla
     }
 
     if ("speechSynthesis" in window) {
@@ -280,44 +424,47 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     setIsLoading(true);
 
     try {
-      const res = await fetch("/api/chat/text", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: content,
-          history,
-          stateContext: selectedState,
-          levelContext: selectedLevel,
-          languagePreference: selectedLanguage,
-        }),
+      const safeHistory = history.slice(-12);
+      const ai = getAiClient("v1beta");
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: [...safeHistory, { role: "user", parts: [{ text: content }] }],
+        config: {
+          systemInstruction: buildSystemPrompt(
+            selectedState,
+            selectedLevel,
+            false,
+            selectedLanguage
+          ),
+          responseMimeType: "application/json",
+          responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
       });
 
-      const data = await parseApiResponse<{
-        reply: string;
-        detectedLanguage?: DetectedLanguage;
-        sources?: ChatMessage["sources"];
-        updatedHistory?: HistoryTurn[];
-      }>(res);
+      const { detectedLanguage, reply } = parseStructuredReply(
+        response.text,
+        selectedLanguage
+      );
 
       const assistantMsg: ChatMessage = {
         id: `a-${Date.now()}`,
         sender: "assistant",
-        text: data.reply,
+        text: reply,
         mode: "texto",
         timestamp: formatTimeNow(),
-        detectedLanguage: data.detectedLanguage,
-        sources: data.sources,
+        detectedLanguage,
+        sources: [],
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-      if (Array.isArray(data.updatedHistory)) {
-        setHistory(data.updatedHistory);
-      }
+      setHistory([
+        ...safeHistory,
+        { role: "user", parts: [{ text: content }] },
+        { role: "model", parts: [{ text: reply }] },
+      ]);
     } catch (err) {
-      const errText =
-        err instanceof Error
-          ? err.message
-          : "No pude conectarme con el servidor de Tu Puente.";
+      const errText = formatGeminiErrorMessage(err);
       setMessages((prev) => [
         ...prev,
         {
@@ -417,38 +564,65 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     setIsLoading(true);
     setVoiceError(null);
 
-    const formData = new FormData();
-    const ext = audioBlob.type.includes("mp4")
-      ? "mp4"
-      : audioBlob.type.includes("ogg")
-      ? "ogg"
-      : audioBlob.type.includes("wav")
-      ? "wav"
-      : "webm";
-    formData.append("audio", audioBlob, `consulta.${ext}`);
-    formData.append("history", JSON.stringify(history));
-    formData.append("stateContext", selectedState);
-    formData.append("levelContext", selectedLevel);
-    formData.append("languagePreference", selectedLanguage);
-
     try {
-      const res = await fetch("/api/chat/audio", {
-        method: "POST",
-        body: formData,
+      const ai = getAiClient("v1beta");
+      const audioBase64 = await blobToBase64(audioBlob);
+      const mimeType =
+        (audioBlob.type || "audio/webm").split(";")[0].trim() || "audio/webm";
+
+      // Paso 1: Transcripción multilingüe (Español, Maya o Náhuatl) sin traducir
+      const transcriptionResponse = await ai.models.generateContent({
+        model: "gemini-3.5-transcribe",
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType,
+                data: audioBase64,
+              },
+            },
+            {
+              text: "Transcribe exactamente lo que dice la persona respetando su idioma original (Español, Maya yucateco / Maaya t'aan o Náhuatl). NO traduzcas al español si habla en maya o náhuatl. Si no se escucha habla clara, responde únicamente: [Audio sin voz clara].",
+            },
+          ],
+        },
       });
 
-      const data = await parseApiResponse<{
-        transcript?: string;
-        reply: string;
-        detectedLanguage?: DetectedLanguage;
-        sources?: ChatMessage["sources"];
-        updatedHistory?: HistoryTurn[];
-      }>(res);
+      const transcript = transcriptionResponse.text?.trim() || "";
+      if (!transcript || transcript === "[Audio sin voz clara]") {
+        setVoiceError(
+          "No logré escuchar tu voz con claridad. Mantén presionado el botón e intenta hablar cerca del micrófono."
+        );
+        return;
+      }
+
+      // Paso 2: Respuesta educativa clara en el idioma detectado o solicitado
+      const safeHistory = history.slice(-12);
+      const answerResponse = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: [...safeHistory, { role: "user", parts: [{ text: transcript }] }],
+        config: {
+          systemInstruction: buildSystemPrompt(
+            selectedState,
+            selectedLevel,
+            true,
+            selectedLanguage
+          ),
+          responseMimeType: "application/json",
+          responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const { detectedLanguage, reply } = parseStructuredReply(
+        answerResponse.text,
+        selectedLanguage
+      );
 
       const userMsg: ChatMessage = {
         id: `uv-${Date.now()}`,
         sender: "user",
-        text: data.transcript || "Consulta enviada por voz",
+        text: transcript,
         mode: "voz",
         timestamp: formatTimeNow(),
       };
@@ -457,27 +631,25 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
       const assistantMsg: ChatMessage = {
         id: assistantId,
         sender: "assistant",
-        text: data.reply,
+        text: reply,
         mode: "voz",
         timestamp: formatTimeNow(),
-        detectedLanguage: data.detectedLanguage,
-        sources: data.sources,
+        detectedLanguage,
+        sources: [],
       };
 
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
-      if (Array.isArray(data.updatedHistory)) {
-        setHistory(data.updatedHistory);
-      }
+      setHistory([
+        ...safeHistory,
+        { role: "user", parts: [{ text: transcript }] },
+        { role: "model", parts: [{ text: reply }] },
+      ]);
 
-      if (autoSpeakVoice && data.reply) {
-        void speakText(assistantId, data.reply, data.detectedLanguage);
+      if (autoSpeakVoice && reply) {
+        void speakText(assistantId, reply, detectedLanguage);
       }
     } catch (err) {
-      const errMsg =
-        err instanceof Error
-          ? err.message
-          : "No se pudo procesar tu nota de voz.";
-      setVoiceError(errMsg);
+      setVoiceError(formatGeminiErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
