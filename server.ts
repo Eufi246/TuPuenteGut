@@ -199,6 +199,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+let hydrogenCooldownUntil = 0;
+let transcribeCooldownUntil = 0;
+
+const DAILY_QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
+
 async function generateChatWithFallback(params: {
   ai: GoogleGenAI;
   contents: Array<HistoryTurn | { role: "user"; parts: Array<{ text: string }> }>;
@@ -208,47 +213,58 @@ async function generateChatWithFallback(params: {
   const primaryModel = "gemini-4-hydrogen";
   const fallbackModel = "gemini-3.1-flash-lite";
 
-  try {
-    return await ai.models.generateContent({
-      model: primaryModel,
-      contents,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
-  } catch (primaryError) {
-    const quotaHit = isQuotaOrRateLimitError(primaryError);
-    const transientHit = isTransientError(primaryError);
+  if (Date.now() >= hydrogenCooldownUntil) {
+    try {
+      return await ai.models.generateContent({
+        model: primaryModel,
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+    } catch (primaryError) {
+      const quotaHit = isQuotaOrRateLimitError(primaryError);
+      const transientHit = isTransientError(primaryError);
 
-    if (transientHit || (quotaHit && !isDailyQuotaError(primaryError))) {
-      await sleep(900);
-      try {
-        return await ai.models.generateContent({
-          model: primaryModel,
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: "application/json",
-            responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        });
-      } catch (retryError) {
-        if (!isQuotaOrRateLimitError(retryError) && !isTransientError(retryError)) {
-          throw retryError;
+      if (quotaHit && isDailyQuotaError(primaryError)) {
+        hydrogenCooldownUntil = Date.now() + DAILY_QUOTA_COOLDOWN_MS;
+        console.warn(
+          `Modelo principal ${primaryModel} alcanzó cuota diaria; usando ${fallbackModel} temporalmente.`
+        );
+      } else if (transientHit || quotaHit) {
+        await sleep(900);
+        try {
+          return await ai.models.generateContent({
+            model: primaryModel,
+            contents,
+            config: {
+              systemInstruction,
+              responseMimeType: "application/json",
+              responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          });
+        } catch (retryError) {
+          if (!isQuotaOrRateLimitError(retryError) && !isTransientError(retryError)) {
+            throw retryError;
+          }
+          if (isQuotaOrRateLimitError(retryError) && isDailyQuotaError(retryError)) {
+            hydrogenCooldownUntil = Date.now() + DAILY_QUOTA_COOLDOWN_MS;
+          }
+          console.warn(
+            `Modelo principal ${primaryModel} sin disponibilidad; cambiando a ${fallbackModel}.`
+          );
         }
+      } else {
+        throw primaryError;
       }
-    } else if (!quotaHit) {
-      throw primaryError;
     }
+  }
 
-    console.warn(
-      `Modelo principal ${primaryModel} sin cuota disponible; usando respaldo ${fallbackModel}.`
-    );
-
+  try {
     return await ai.models.generateContent({
       model: fallbackModel,
       contents,
@@ -258,6 +274,23 @@ async function generateChatWithFallback(params: {
         responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
       },
     });
+  } catch (fallbackError) {
+    if (
+      (isTransientError(fallbackError) ||
+        (isQuotaOrRateLimitError(fallbackError) && !isDailyQuotaError(fallbackError)))
+    ) {
+      await sleep(1200);
+      return await ai.models.generateContent({
+        model: fallbackModel,
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
+        },
+      });
+    }
+    throw fallbackError;
   }
 }
 
@@ -279,37 +312,44 @@ async function transcribeAudioWithFallback(params: {
     },
   ];
 
-  try {
-    return await ai.models.generateContent({
-      model: "gemini-3.5-transcribe",
-      contents: { parts },
-    });
-  } catch (primaryError) {
-    if (isTransientError(primaryError)) {
-      await sleep(800);
-      try {
-        return await ai.models.generateContent({
-          model: "gemini-3.5-transcribe",
-          contents: { parts },
-        });
-      } catch (retryError) {
-        if (!isQuotaOrRateLimitError(retryError)) {
-          throw retryError;
+  if (Date.now() >= transcribeCooldownUntil) {
+    try {
+      return await ai.models.generateContent({
+        model: "gemini-3.5-transcribe",
+        contents: { parts },
+      });
+    } catch (primaryError) {
+      if (isQuotaOrRateLimitError(primaryError) && isDailyQuotaError(primaryError)) {
+        transcribeCooldownUntil = Date.now() + DAILY_QUOTA_COOLDOWN_MS;
+      } else if (isTransientError(primaryError) || isQuotaOrRateLimitError(primaryError)) {
+        await sleep(800);
+        try {
+          return await ai.models.generateContent({
+            model: "gemini-3.5-transcribe",
+            contents: { parts },
+          });
+        } catch (retryError) {
+          if (!isQuotaOrRateLimitError(retryError) && !isTransientError(retryError)) {
+            throw retryError;
+          }
+          if (isQuotaOrRateLimitError(retryError) && isDailyQuotaError(retryError)) {
+            transcribeCooldownUntil = Date.now() + DAILY_QUOTA_COOLDOWN_MS;
+          }
         }
+      } else {
+        throw primaryError;
       }
-    } else if (!isQuotaOrRateLimitError(primaryError)) {
-      throw primaryError;
+
+      console.warn(
+        "Modelo gemini-3.5-transcribe sin cuota disponible; usando respaldo gemini-3.1-flash-lite para transcripción."
+      );
     }
-
-    console.warn(
-      "Modelo gemini-3.5-transcribe sin cuota disponible; usando respaldo gemini-3.1-flash-lite para transcripción."
-    );
-
-    return await ai.models.generateContent({
-      model: "gemini-3.1-flash-lite",
-      contents: { parts },
-    });
   }
+
+  return await ai.models.generateContent({
+    model: "gemini-3.1-flash-lite",
+    contents: { parts },
+  });
 }
 
 function formatGeminiError(error: unknown): { status: number; details: string } {
