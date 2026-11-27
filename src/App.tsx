@@ -116,7 +116,7 @@ export default function App() {
           <span>
             Tu Puente · Orientación educativa para jóvenes de comunidades indígenas
           </span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-4">
             <button
               type="button"
               onClick={() => setActiveView("tramites")}
@@ -131,6 +131,22 @@ export default function App() {
             >
               Documentación técnica
             </button>
+            <a
+              href="https://github.com/Eufi246/TuPuenteGut"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-stone-700 hover:text-[#C8195B] underline decoration-stone-300"
+            >
+              GitHub (TuPuenteGut)
+            </a>
+            <a
+              href="/assets/aistudio/Bitacora_de_Uso_Responsable_de_IA_-_Tu_Puente__1__d5832421.pdf"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-stone-700 hover:text-[#226628] underline decoration-stone-300"
+            >
+              Bitácora de IA (PDF)
+            </a>
           </div>
         </div>
       </footer>

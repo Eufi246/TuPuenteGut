@@ -3,7 +3,7 @@
 **Equipo:** Tu Puente  
 **Campus:** Hermosillo  
 **Integrantes:** Ariel Francisco León Bermudez, José Eufemio Carrillo Muñoz y Benjamín Morales Cordova  
-**Repositorio:** https://github.com/Eufi246/TUPUENTE
+**Repositorio:** https://github.com/Eufi246/TuPuenteGut
 
 ---
 
@@ -58,8 +58,8 @@ Muchos jóvenes provenientes de comunidades indígenas en México enfrentan difi
 ### A. Acceso y ejecución local
 1. Clonar el repositorio:
    ```bash
-   git clone https://github.com/Eufi246/TUPUENTE.git
-   cd TUPUENTE
+   git clone https://github.com/Eufi246/TuPuenteGut.git
+   cd TuPuenteGut
    ```
 2. Instalar dependencias:
    ```bash

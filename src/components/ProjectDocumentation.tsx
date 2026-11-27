@@ -1,10 +1,22 @@
 import React, { useState } from "react";
-import { Activity, Check, Copy, Printer, RefreshCw } from "lucide-react";
+import {
+  Activity,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  Printer,
+  RefreshCw,
+} from "lucide-react";
 import { AUDIT_COMPARISONS } from "../data/tramites";
 import { HealthResponse } from "../types";
 
 const HERO_ILLUSTRATION_PATH =
   "/src/assets/images/tu_puente_hero_1795717047272.jpg";
+const GITHUB_REPO_URL = "https://github.com/Eufi246/TuPuenteGut";
+const AI_LOG_PDF_PATH =
+  "/assets/aistudio/Bitacora_de_Uso_Responsable_de_IA_-_Tu_Puente__1__d5832421.pdf";
 
 function generateReadmeMarkdown(): string {
   return `# Tu Puente — Asistente Educativo Comunitario
@@ -12,7 +24,7 @@ function generateReadmeMarkdown(): string {
 **Equipo:** Tu Puente  
 **Campus:** Hermosillo  
 **Integrantes:** Ariel Francisco León Bermudez, José Eufemio Carrillo Muñoz y Benjamín Morales Cordova  
-**Repositorio:** https://github.com/Eufi246/TUPUENTE
+**Repositorio:** https://github.com/Eufi246/TuPuenteGut
 
 ---
 
@@ -65,7 +77,7 @@ Muchos jóvenes provenientes de comunidades indígenas en México enfrentan difi
 ## 5. Manual de usuario
 
 ### A. Acceso y ejecución local
-1. Clonar el repositorio: \`git clone https://github.com/Eufi246/TUPUENTE.git\` y entrar a la carpeta \`TUPUENTE\`
+1. Clonar el repositorio: \`git clone https://github.com/Eufi246/TuPuenteGut.git\` y entrar a la carpeta \`TuPuenteGut\`
 2. Instalar dependencias: \`npm install\`
 3. Configurar \`GEMINI_API_KEY\` en el entorno o en \`.env\` local.
 4. Ejecutar \`npm run dev\` (o \`npm run build\` y \`npm start\`) y abrir \`http://localhost:3000\`.
@@ -85,6 +97,12 @@ Muchos jóvenes provenientes de comunidades indígenas en México enfrentan difi
 - **Lenguaje claro y sin tecnicismos** con pasos numerados y consejos prácticos.
 - **Botones amplios y diseño responsivo** aptos para uso táctil con una mano.
 - **Orientación libre de intermediarios** con enlaces oficiales gratuitos (\`gob.mx\`).
+
+---
+
+## 7. Bitácora de uso responsable de IA
+
+La declaración completa de herramientas, modelos, prompts y validación humana está disponible en el documento **Bitácora de Uso Responsable de IA - Tu Puente (PDF)** integrado en la sección de Documentación de la aplicación web.
 `;
 }
 
@@ -192,12 +210,13 @@ export const ProjectDocumentation: React.FC = () => {
                 </span>
                 <span aria-hidden="true">·</span>
                 <a
-                  href="https://github.com/Eufi246/TUPUENTE"
+                  href={GITHUB_REPO_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="underline decoration-stone-300 hover:text-stone-900"
+                  className="inline-flex items-center gap-1 font-medium text-stone-700 underline decoration-stone-300 hover:text-[#C8195B]"
                 >
-                  Repositorio GitHub: Eufi246/TUPUENTE
+                  <span>Repositorio GitHub: Eufi246/TuPuenteGut</span>
+                  <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
             </div>
@@ -229,6 +248,16 @@ export const ProjectDocumentation: React.FC = () => {
                   </>
                 )}
               </button>
+
+              <a
+                href={AI_LOG_PDF_PATH}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-[#226628] hover:bg-[#184D1D] text-white rounded-xl transition-colors whitespace-nowrap shrink-0"
+              >
+                <FileText className="w-4 h-4" />
+                <span>Bitácora de IA (PDF)</span>
+              </a>
             </div>
           </div>
 
@@ -565,7 +594,11 @@ Res: { audioBase64: string, mimeType: "audio/wav" }`}
               <li>
                 Clonar el repositorio:{" "}
                 <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded break-all">
-                  git clone https://github.com/Eufi246/TUPUENTE.git
+                  git clone https://github.com/Eufi246/TuPuenteGut.git
+                </code>
+                {" "}y entrar a{" "}
+                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
+                  TuPuenteGut
                 </code>
               </li>
               <li>
@@ -704,6 +737,89 @@ Res: { audioBase64: string, mimeType: "audio/wav" }`}
                 </span>
               </li>
             </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* 7. Repositorio y Bitácora de Uso Responsable de IA (PDF) */}
+      <section className="space-y-4 print-break-inside-avoid">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900">
+              7. Repositorio y bitácora de uso responsable de IA
+            </h2>
+            <p className="text-sm text-stone-600">
+              Acceso directo al código fuente en GitHub y al documento PDF con
+              la declaración completa de uso de inteligencia artificial.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 no-print">
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Abrir GitHub</span>
+            </a>
+            <a
+              href={AI_LOG_PDF_PATH}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-white hover:bg-stone-50 text-stone-800 border border-stone-300 rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Abrir PDF en pestaña</span>
+            </a>
+            <a
+              href={AI_LOG_PDF_PATH}
+              download="Bitacora_de_Uso_Responsable_de_IA_-_Tu_Puente.pdf"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-[#226628] hover:bg-[#184D1D] text-white rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Descargar PDF</span>
+            </a>
+          </div>
+        </div>
+
+        <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-4 space-y-1">
+              <span className="font-bold text-stone-900 block">
+                Repositorio oficial en GitHub
+              </span>
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-[#C8195B] underline break-all hover:text-[#A6124A]"
+              >
+                {GITHUB_REPO_URL}
+              </a>
+            </div>
+            <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-4 space-y-1">
+              <span className="font-bold text-stone-900 block">
+                Documento adjunto de declaración de IA
+              </span>
+              <a
+                href={AI_LOG_PDF_PATH}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#226628] font-medium underline hover:text-[#184D1D]"
+              >
+                Bitácora de Uso Responsable de IA - Tu Puente (PDF)
+              </a>
+            </div>
+          </div>
+
+          <div className="no-print overflow-hidden rounded-xl border border-stone-200 bg-stone-50">
+            <iframe
+              src={AI_LOG_PDF_PATH}
+              title="Bitácora de Uso Responsable de IA - Tu Puente"
+              className="w-full h-[640px]"
+            />
           </div>
         </div>
       </section>
