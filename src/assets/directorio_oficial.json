@@ -1,0 +1,116 @@
+{
+  "version": "1.0",
+  "titulo": "Directorio Oficial Off-line",
+  "subtitulo": "Portales oficiales, teléfonos gratuitos y módulos de atención presencial disponibles sin conexión a internet.",
+  "categorias": [
+    {
+      "id": "educacion",
+      "titulo": "Educación e Inscripciones",
+      "descripcion": "Bachillerato, prepas locales"
+    },
+    {
+      "id": "becas",
+      "titulo": "Becas y Apoyos",
+      "descripcion": "Becas Benito Juárez, apoyos estatales"
+    },
+    {
+      "id": "identidad",
+      "titulo": "Trámites de Identidad",
+      "descripcion": "CURP, Actas de Nacimiento"
+    },
+    {
+      "id": "atencion",
+      "titulo": "Atención Presencial y Orientación",
+      "descripcion": "Módulos de atención y teléfonos gratuitos"
+    }
+  ],
+  "fichas": [
+    {
+      "id": "becas-benito-juarez",
+      "categoria": "becas",
+      "categoriaLabel": "Becas y Apoyos",
+      "titulo": "Becas para el Bienestar Benito Juárez (Educación Media Superior)",
+      "sitios": [
+        {
+          "etiqueta": "gob.mx/becasbenitojuarez",
+          "url": "https://www.gob.mx/becasbenitojuarez"
+        }
+      ],
+      "descripcion": "Programa del Gobierno de México que entrega apoyos económicos a estudiantes de bachillerato público para que no dejen la escuela.",
+      "telefono": "55 1162 0300",
+      "telefonoNota": "Teléfono de atención gratuita",
+      "moduloPresencial": "Plantel educativo donde estudias o Sede Auxiliar Regional (SARE) de Becas",
+      "accionSinInternet": "Acude al plantel educativo donde estudias o a la Sede Auxiliar Regional (SARE) de Becas más cercana con tu identificación escolar."
+    },
+    {
+      "id": "inscripciones-secs-sep",
+      "categoria": "educacion",
+      "categoriaLabel": "Educación e Inscripciones",
+      "titulo": "Portal Oficial de Inscripciones y Educación Media Superior (SECS / SEP)",
+      "sitios": [
+        {
+          "etiqueta": "sec.sonora.gob.mx",
+          "url": "https://sec.sonora.gob.mx"
+        },
+        {
+          "etiqueta": "gob.mx/sep",
+          "url": "https://www.gob.mx/sep"
+        }
+      ],
+      "descripcion": "Portal oficial donde se publican las convocatorias, fechas de examen, asignación de planteles y fichas de inscripción para bachilleratos (COBACH, CECYTE, CONALEP, CBTIS).",
+      "telefono": "800 623 7700",
+      "telefonoNota": "Teléfono de atención (Sonora) · Línea de Educación",
+      "moduloPresencial": "Dirección o ventanilla de servicios escolares del plantel de bachillerato",
+      "accionSinInternet": "Acude directamente a la dirección o ventanilla de servicios escolares del plantel de bachillerato más cercano a tu comunidad."
+    },
+    {
+      "id": "curp-renapo",
+      "categoria": "identidad",
+      "categoriaLabel": "Trámites de Identidad",
+      "titulo": "Registro y Consulta de CURP (Clave Única de Registro de Población)",
+      "sitios": [
+        {
+          "etiqueta": "gob.mx/curp",
+          "url": "https://www.gob.mx/curp"
+        }
+      ],
+      "descripcion": "Página gratuita del Gobierno Federal para consultar, descargar e imprimir la CURP necesaria para cualquier inscripción escolar o beca.",
+      "telefono": "800 911 4658",
+      "telefonoNota": "Teléfono de apoyo",
+      "moduloPresencial": "Registro Civil de tu municipio o módulos de atención del RENAPO",
+      "accionSinInternet": "Puedes tramitar tu CURP de forma presencial en el Registro Civil de tu municipio o en los módulos de atención del RENAPO."
+    },
+    {
+      "id": "actas-nacimiento",
+      "categoria": "identidad",
+      "categoriaLabel": "Trámites de Identidad",
+      "titulo": "Consulta de Actas de Nacimiento en Línea",
+      "sitios": [
+        {
+          "etiqueta": "gob.mx/actanacimiento",
+          "url": "https://www.gob.mx/actanacimiento"
+        }
+      ],
+      "descripcion": "Sitio oficial donde puedes consultar e imprimir una copia certificada de tu Acta de Nacimiento para trámites de inscripción.",
+      "moduloPresencial": "Registro Civil municipal o Palacio Municipal",
+      "accionSinInternet": "Acude al Registro Civil municipal o al Palacio Municipal más cercano para solicitar un extracto de tu acta de nacimiento."
+    },
+    {
+      "id": "inali-lenguas-indigenas",
+      "categoria": "atencion",
+      "categoriaLabel": "Atención Presencial y Orientación",
+      "titulo": "INALI – Instituto Nacional de Lenguas Indígenas",
+      "sitios": [
+        {
+          "etiqueta": "gob.mx/inali",
+          "url": "https://www.gob.mx/inali"
+        }
+      ],
+      "descripcion": "Institución pública encargada de promover y proteger los derechos lingüísticos de las comunidades indígenas en México.",
+      "telefono": "55 5004 1000",
+      "telefonoNota": "Teléfono de atención",
+      "moduloPresencial": "Oficinas del Instituto Nacional de los Pueblos Indígenas (INPI) de tu región",
+      "accionSinInternet": "Si necesitas orientación sobre traductores o intérpretes certificados en tu variante dialectal, acude a las oficinas del Instituto Nacional de los Pueblos Indígenas (INPI) de tu región."
+    }
+  ]
+}

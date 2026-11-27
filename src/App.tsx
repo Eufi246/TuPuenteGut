@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AssistantWorkspace } from "./components/AssistantWorkspace";
+import { OfficialDirectory } from "./components/OfficialDirectory";
 import { ProjectDocumentation } from "./components/ProjectDocumentation";
 import { TramitesDirectory } from "./components/TramitesDirectory";
 import { AppView, TramiteItem } from "./types";
@@ -69,6 +70,17 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveView("directorio")}
+              className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+                activeView === "directorio"
+                  ? "text-stone-900 border-[#C8195B] font-semibold"
+                  : "text-stone-600 border-transparent hover:text-stone-900"
+              }`}
+            >
+              Directorio Oficial
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveView("documentacion")}
               className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
                 activeView === "documentacion"
@@ -101,12 +113,15 @@ export default function App() {
             pendingTramite={pendingTramite}
             onClearPendingTramite={() => setPendingTramite(null)}
             resetSignal={resetSignal}
+            onOpenDirectorio={() => setActiveView("directorio")}
           />
         )}
 
         {activeView === "tramites" && (
           <TramitesDirectory onConsultTramite={handleConsultTramite} />
         )}
+
+        {activeView === "directorio" && <OfficialDirectory />}
 
         {activeView === "documentacion" && <ProjectDocumentation />}
       </main>
@@ -123,6 +138,13 @@ export default function App() {
               className="hover:text-stone-800 cursor-pointer"
             >
               Guía de trámites
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView("directorio")}
+              className="hover:text-stone-800 cursor-pointer"
+            >
+              Directorio Oficial
             </button>
             <button
               type="button"

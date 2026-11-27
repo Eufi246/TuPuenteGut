@@ -1,6 +1,44 @@
 export type InputMode = "texto" | "voz";
 
-export type AppView = "prototipo" | "tramites" | "documentacion";
+export type AppView = "prototipo" | "tramites" | "directorio" | "documentacion";
+
+export type DirectorioCategoryId =
+  | "educacion"
+  | "becas"
+  | "identidad"
+  | "atencion";
+
+export interface DirectorioCategory {
+  id: DirectorioCategoryId;
+  titulo: string;
+  descripcion: string;
+}
+
+export interface DirectorioSitio {
+  etiqueta: string;
+  url: string;
+}
+
+export interface DirectorioPortalEntry {
+  id: string;
+  categoria: DirectorioCategoryId;
+  categoriaLabel: string;
+  titulo: string;
+  sitios: DirectorioSitio[];
+  descripcion: string;
+  telefono?: string;
+  telefonoNota?: string;
+  moduloPresencial: string;
+  accionSinInternet: string;
+}
+
+export interface DirectorioOficialData {
+  version: string;
+  titulo: string;
+  subtitulo: string;
+  categorias: DirectorioCategory[];
+  fichas: DirectorioPortalEntry[];
+}
 
 export type ConversationLanguage = "auto" | "espanol" | "maya" | "nahuatl";
 

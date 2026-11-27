@@ -1,10 +1,11 @@
 import React from "react";
-import { AlertTriangle, CheckCircle2, ExternalLink, Languages } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, FolderOpen, Languages } from "lucide-react";
 import { ChatMessage } from "../types";
 
 interface MarkdownMessageProps {
   message: ChatMessage;
   isUser?: boolean;
+  onOpenDirectorio?: () => void;
 }
 
 function renderInlineFormatting(line: string, keyPrefix: string): React.ReactNode[] {
@@ -59,6 +60,7 @@ function renderInlineFormatting(line: string, keyPrefix: string): React.ReactNod
 export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
   message,
   isUser = false,
+  onOpenDirectorio,
 }) => {
   const {
     text,
@@ -204,6 +206,31 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {/* Alerta con enlace directo al Directorio Oficial Off-line si hay error o puede_confirmar === false */}
+      {!isUser && onOpenDirectorio && (isError || puedeConfirmar === false) && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-3.5 space-y-2.5 text-xs text-stone-900">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold text-stone-900">
+                Sin conexión / No se pudo confirmar
+              </p>
+              <p className="text-stone-700 leading-relaxed">
+                No te preocupes. Puedes consultar los enlaces, direcciones y teléfonos del Directorio Oficial Off-line.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDirectorio}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+            <span>Abrir Directorio Oficial</span>
+          </button>
         </div>
       )}
     </div>

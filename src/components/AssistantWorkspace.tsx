@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Copy,
   CreditCard,
   FileText,
+  FolderOpen,
   GraduationCap,
   IdCard,
   ImagePlus,
@@ -105,6 +107,7 @@ interface AssistantWorkspaceProps {
   pendingTramite: TramiteItem | null;
   onClearPendingTramite: () => void;
   resetSignal: number;
+  onOpenDirectorio: () => void;
 }
 
 type FrameMode = "desktop" | "mobile";
@@ -329,8 +332,12 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
   pendingTramite,
   onClearPendingTramite,
   resetSignal,
+  onOpenDirectorio,
 }) => {
   const [frameMode, setFrameMode] = useState<FrameMode>("desktop");
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
   const [inputMode, setInputMode] = useState<InputMode>("texto");
   const [selectedState, setSelectedState] = useState<string>("Cualquier estado");
   const [selectedLevel, setSelectedLevel] = useState<string>("General");
@@ -384,7 +391,14 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
   }, [pendingTramite]);
 
   useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
     return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
       if (timerRef.current) window.clearInterval(timerRef.current);
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
@@ -1018,6 +1032,29 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
         </label>
       </div>
 
+      {/* Aviso automático cuando el dispositivo no tiene internet */}
+      {!isOnline && (
+        <div className="mx-4 sm:mx-5 mt-4 bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-stone-900">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">Sin conexión / No se pudo confirmar</p>
+              <p className="text-stone-700 leading-relaxed">
+                No te preocupes. Puedes consultar los enlaces, direcciones y teléfonos del Directorio Oficial Off-line.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDirectorio}
+            className="inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+            <span>Abrir Directorio Oficial</span>
+          </button>
+        </div>
+      )}
+
       {/* Historial de conversación */}
       <div
         className={`flex-1 p-4 sm:p-5 overflow-y-auto space-y-4 bg-[#FAF8F5]/40 ${
@@ -1097,7 +1134,11 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                       : "bg-white text-stone-800 border border-stone-200 rounded-tl-xs"
                   }`}
                 >
-                  <MarkdownMessage message={msg} isUser={isUser} />
+                  <MarkdownMessage
+                    message={msg}
+                    isUser={isUser}
+                    onOpenDirectorio={onOpenDirectorio}
+                  />
                 </div>
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-3 px-1 text-xs text-stone-500">
@@ -1274,8 +1315,24 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
       ) : (
         <div className="p-4 sm:p-5 border-t border-stone-200 bg-white flex flex-col items-center gap-3">
           {voiceError && (
-            <div className="w-full bg-rose-50 border border-rose-200 text-rose-900 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed">
-              {voiceError}
+            <div className="w-full bg-amber-50 border border-amber-300 text-stone-900 rounded-xl p-3.5 space-y-2.5 text-xs leading-relaxed">
+              <p className="font-semibold text-rose-900">{voiceError}</p>
+              <div className="space-y-1">
+                <p className="font-bold text-stone-900">
+                  Sin conexión / No se pudo confirmar
+                </p>
+                <p className="text-stone-700">
+                  No te preocupes. Puedes consultar los enlaces, direcciones y teléfonos del Directorio Oficial Off-line.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenDirectorio}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span>Abrir Directorio Oficial</span>
+              </button>
             </div>
           )}
 
