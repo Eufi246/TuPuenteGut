@@ -157,28 +157,28 @@ export const TRAMITES_DATA: TramiteItem[] = [
 
 export const AUDIT_COMPARISONS = [
   {
-    area: "Arquitectura Servidor y Puerto",
-    boceto: "Archivo server.js independiente en localhost:3000 + index.html suelto con script CDN y CORS abierto.",
-    solucion: "Servidor unificado Express + Vite middlewares en server.ts (puerto 3000) con rutas /api/* integradas y compilación SPA limpia.",
+    area: "Arquitectura Hosting Compartido",
+    boceto: "Prototipo inicial en Google AI Studio con servidor Node/Express (server.ts) incompatible con hosting compartido sin Node.",
+    solucion: "Frontend React + Vite compilado como archivos estáticos bajo /tupuente/app/ conectado por HTTPS a backend PHP 8.3 plano + PDO en /tupuente/api/.",
   },
   {
-    area: "Modelo de Gemini y SDK",
-    boceto: "Uso de gemini-3.5-flash-lite (alias no vigente) y SDK sin configuración de thinkingLevel ni extracción de fuentes.",
-    solucion: "Actualizado a @google/genai v3.6.1 con gemini-4-hydrogen (búsqueda en Google), gemini-3.5-transcribe (voz a texto) y gemini-3.8-flash-lite-tts (lectura natural).",
+    area: "Fuentes Verificadas y Respaldo Web",
+    boceto: "Respuestas directas de IA sin catálogo local curado ni distinción clara entre fuentes verificadas y búsqueda abierta.",
+    solucion: "Consulta primero fuentes verificadas en MySQL (fuente_verificada) y usa la herramienta Google Search en Gemini REST solo como respaldo marcado con puede_confirmar=false.",
   },
   {
-    area: "Grabación de Voz y Móvil",
-    boceto: "Eventos onmousedown / onmouseup que fallan en pantallas táctiles y uso de window.alert() bloqueante.",
-    solucion: "Control Push-to-Talk unificado con Pointer Events (táctil + ratón), temporizador en vivo, transcripción visible y errores en interfaz sin alert().",
+    area: "Voz y Lectura Accesible",
+    boceto: "Eventos que fallaban en móvil y dependencia de un endpoint de audio en Node.",
+    solucion: "Web Speech API (SpeechRecognition es-MX) con respaldo MediaRecorder hacia voz.php (inlineData a Gemini) y lectura en voz alta mediante speechSynthesis del navegador.",
   },
   {
-    area: "Fuentes y Transparencia",
-    boceto: "Activaba googleSearch pero descartaba groundingMetadata sin mostrar enlaces oficiales al estudiante.",
-    solucion: "Extracción de groundingChunks para mostrar enlaces verificables de gob.mx y portales educativos debajo de cada respuesta.",
+    area: "Lenguas Indígenas y Transparencia",
+    boceto: "Respuestas automáticas en Maya o Náhuatl sin aviso de validación ni equivalente en español.",
+    solucion: "Etiqueta explícita 'en validación', nota comunitaria y campo resumen_es en español sencillo cuando se responde en Maya o Náhuatl.",
   },
   {
-    area: "Seguridad de Credenciales",
-    boceto: "Archivo .env adjunto con clave expuesta en texto plano.",
-    solucion: "Lectura exclusiva de process.env.GEMINI_API_KEY en el servidor (Settings > Secrets), sin exposición al navegador ni claves hardcodeadas.",
+    area: "Seguridad, Privacidad y Caché",
+    boceto: "Claves o configuración en entorno local y caché pública agresiva de WordPress/SpeedyCache.",
+    solucion: "GEMINI_API_KEY y credenciales MySQL fuera de public_html (/home2/beceacbf/config/tupuente_config.php), X-App-Token, registro anónimo y reglas .htaccess anti-caché.",
   },
 ];

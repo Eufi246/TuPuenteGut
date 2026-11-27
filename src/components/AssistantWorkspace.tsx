@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import {
   Check,
   Copy,
@@ -7,6 +6,7 @@ import {
   FileText,
   GraduationCap,
   IdCard,
+  ImagePlus,
   MessageSquareText,
   Mic,
   Monitor,
@@ -17,21 +17,63 @@ import {
   Square,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
+import { API_ENDPOINTS, getApiHeaders } from "../config/api";
 import {
   EDUCATION_LEVELS,
   MEXICAN_STATES,
   TRAMITES_DATA,
 } from "../data/tramites";
 import {
+  ChatApiData,
   ChatMessage,
   ConversationLanguage,
   DetectedLanguage,
-  HistoryTurn,
+  HistorialTurn,
   InputMode,
   TramiteItem,
 } from "../types";
 import { MarkdownMessage } from "./MarkdownMessage";
+
+interface BrowserSpeechRecognitionAlternative {
+  transcript: string;
+}
+
+interface BrowserSpeechRecognitionResult {
+  0: BrowserSpeechRecognitionAlternative;
+  isFinal: boolean;
+}
+
+interface BrowserSpeechRecognitionEvent {
+  results: ArrayLike<BrowserSpeechRecognitionResult>;
+}
+
+interface BrowserSpeechRecognitionErrorEvent {
+  error: string;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  continuous: boolean;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: BrowserSpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionConstructor = new () => BrowserSpeechRecognition;
+
+interface PendingImage {
+  base64: string;
+  mime: string;
+  previewUrl: string;
+  name: string;
+}
 
 const LANGUAGE_LABELS: Record<DetectedLanguage, string> = {
   espanol: "Español",
@@ -42,16 +84,19 @@ const LANGUAGE_LABELS: Record<DetectedLanguage, string> = {
 const INDIGENOUS_SAMPLE_PROMPTS: Array<{
   id: string;
   languageLabel: string;
+  language: ConversationLanguage;
   prompt: string;
 }> = [
   {
     id: "sample-maya",
     languageLabel: "Maya",
+    language: "maya",
     prompt: "Bix a beel, ¿bix je'el in jóok'sik in CURP?",
   },
   {
     id: "sample-nahuatl",
     languageLabel: "Náhuatl",
+    language: "nahuatl",
     prompt: "Cualli tonalli, ¿quenijkatsaj uelis nikisas noCURP?",
   },
 ];
@@ -88,151 +133,196 @@ function formatTimeNow(): string {
   });
 }
 
-const BASE_SYSTEM_PROMPT = `Eres "Tu Puente", un guía educativo cercano, paciente y respetuoso que apoya a jóvenes de comunidades indígenas en México.
-Tu objetivo es orientarlos sobre trámites educativos y de identidad: inscripción escolar (media superior y universidad), obtención de CURP, actas de nacimiento, becas (como Beca Universal Benito Juárez o Jóvenes Escribiendo el Futuro) y pagos de fichas o colegiaturas.
-
-Reglas de comunicación:
-1. Explica en pasos numerados, cortos y muy claros, sin tecnicismos burocráticos innecesarios.
-2. Si un documento o pago suele confundir, da un consejo práctico concreto (por ejemplo: revisar que el nombre coincida letra por letra entre acta y CURP, o guardar el comprobante bancario).
-3. Si el trámite depende del estado o institución y el estudiante no lo indicó, pregúntale amablemente de qué estado o escuela es para orientarlo mejor.
-4. Indica siempre los portales oficiales correspondientes (.gob.mx o sitios universitarios públicos) y aclara cuando las fechas dependan de la convocatoria vigente.
-5. Detección automática de idioma y conversación en Maya, Náhuatl o Español:
-   - Detecta automáticamente el idioma en el que te escribe o habla el estudiante en su último mensaje: Maya yucateco (Maaya t'aan), Náhuatl (Nāhuatl) o Español.
-   - Si el estudiante escribe o habla en Maya (Maaya t'aan), responde íntegramente en Maya yucateco claro, natural y respetuoso, e indica detectedLanguage="maya".
-   - Si el estudiante escribe o habla en Náhuatl (Nāhuatl), responde íntegramente en Náhuatl claro, natural y respetuoso, e indica detectedLanguage="nahuatl".
-   - Si el estudiante escribe o habla en Español, responde en Español cálido y claro, e indica detectedLanguage="espanol".
-   - Si el estudiante pide explícitamente conversar o que le respondas en Maya o en Náhuatl, cambia inmediatamente a ese idioma.
-   - Conserva sin traducir únicamente siglas o nombres propios oficiales necesarios para el trámite (por ejemplo: CURP, gob.mx/curp, SEP, Beca Benito Juárez).`;
-
-const MULTILINGUAL_RESPONSE_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    detectedLanguage: {
-      type: Type.STRING,
-      enum: ["espanol", "maya", "nahuatl"],
-      description:
-        "Idioma detectado en la entrada del estudiante (o idioma solicitado): 'maya' para Maya/Maaya t'aan, 'nahuatl' para Náhuatl, 'espanol' para Español.",
-    },
-    reply: {
-      type: Type.STRING,
-      description:
-        "Respuesta completa en Markdown claro y accesible (usando pasos numerados cuando aplique), redactada completamente en el idioma indicado en detectedLanguage.",
-    },
-  },
-  required: ["detectedLanguage", "reply"],
-};
-
-function getAiClient(apiVersion = "v1beta"): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error(
-      "GEMINI_API_KEY no está configurada. Configúrala en Settings > Secrets o en tu archivo .env."
+function getFriendlyHttpError(status: number, serverMessage?: string): string {
+  if (status === 401) {
+    return "No se pudo validar el acceso de la aplicación (401). Verifica el token configurado.";
+  }
+  if (status === 413 || status === 422) {
+    return (
+      serverMessage ||
+      "Los datos, imagen o audio enviados no cumplen con el formato o tamaño permitido (422)."
     );
   }
-  return new GoogleGenAI({
-    apiKey,
-    apiVersion,
+  if (status === 429) {
+    return (
+      serverMessage ||
+      "Realizaste varias consultas seguidas (429). Espera un minuto e intenta de nuevo."
+    );
+  }
+  if (status === 504) {
+    return (
+      serverMessage ||
+      "El servidor tardó demasiado en responder (504). Intenta de nuevo en unos segundos."
+    );
+  }
+  if (status === 502 || status >= 500) {
+    return (
+      serverMessage ||
+      "El servicio de orientación no está disponible en este momento (500/502). Intenta más tarde."
+    );
+  }
+  return serverMessage || `Error del servidor (HTTP ${status}).`;
+}
+
+async function parsePhpApiResponse(res: Response): Promise<ChatApiData> {
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
+  const rawText = await res.text();
+
+  if (!contentType.includes("application/json")) {
+    const trimmed = rawText.trim();
+    const isHtml =
+      contentType.includes("text/html") ||
+      trimmed.startsWith("<!doctype") ||
+      trimmed.startsWith("<html") ||
+      trimmed.startsWith("<");
+    if (isHtml) {
+      throw new Error(
+        `El servidor devolvió HTML en lugar de JSON (HTTP ${res.status}). Verifica que el backend PHP en /tupuente/api/ esté desplegado.`
+      );
+    }
+    throw new Error(
+      trimmed.slice(0, 220) ||
+        `Respuesta inesperada del servidor (HTTP ${res.status}).`
+    );
+  }
+
+  let parsed: { ok?: boolean; data?: ChatApiData; error?: string; mensaje?: string };
+  try {
+    parsed = JSON.parse(rawText) as {
+      ok?: boolean;
+      data?: ChatApiData;
+      error?: string;
+      mensaje?: string;
+    };
+  } catch {
+    throw new Error(
+      `No se pudo interpretar la respuesta JSON del servidor (HTTP ${res.status}).`
+    );
+  }
+
+  if (!res.ok || !parsed.ok || !parsed.data) {
+    throw new Error(getFriendlyHttpError(res.status, parsed.mensaje || parsed.error));
+  }
+
+  return parsed.data;
+}
+
+function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionConstructor;
+    webkitSpeechRecognition?: SpeechRecognitionConstructor;
+  };
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
+async function compressImageInBrowser(file: File): Promise<PendingImage> {
+  const maxDimension = 1280;
+  const quality = 0.7;
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("No se pudo leer la imagen seleccionada."));
+      el.src = objectUrl;
+    });
+
+    let { width, height } = img;
+    if (width > maxDimension || height > maxDimension) {
+      if (width >= height) {
+        height = Math.round((height * maxDimension) / width);
+        width = maxDimension;
+      } else {
+        width = Math.round((width * maxDimension) / height);
+        height = maxDimension;
+      }
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("El navegador no pudo procesar la imagen.");
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    const base64 = dataUrl.split(",")[1] || "";
+    if (!base64) {
+      throw new Error("No se pudo comprimir la imagen.");
+    }
+
+    return {
+      base64,
+      mime: "image/jpeg",
+      previewUrl: dataUrl,
+      name: file.name,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const b64 = result.includes(",") ? result.split(",")[1] : result;
+      if (!b64) {
+        reject(new Error("No se pudo codificar el audio."));
+        return;
+      }
+      resolve(b64);
+    };
+    reader.onerror = () => reject(new Error("Error al leer el audio grabado."));
+    reader.readAsDataURL(blob);
   });
 }
 
-function buildSystemPrompt(
-  stateContext?: string,
-  levelContext?: string,
-  voiceMode = false,
-  languagePreference: ConversationLanguage = "auto"
-): string {
-  const extras: string[] = [];
-  if (stateContext && stateContext !== "Cualquier estado") {
-    extras.push(`Estado de referencia del estudiante: ${stateContext}, México.`);
-  }
-  if (levelContext && levelContext !== "General") {
-    extras.push(`Nivel o área de interés: ${levelContext}.`);
-  }
-  if (languagePreference === "maya") {
-    extras.push(
-      "Preferencia explícita de idioma: responde íntegramente en Maya yucateco (Maaya t'aan) y establece detectedLanguage='maya'."
-    );
-  } else if (languagePreference === "nahuatl") {
-    extras.push(
-      "Preferencia explícita de idioma: responde íntegramente en Náhuatl (Nāhuatl) y establece detectedLanguage='nahuatl'."
-    );
-  } else if (languagePreference === "espanol") {
-    extras.push(
-      "Preferencia explícita de idioma: responde en Español y establece detectedLanguage='espanol'."
-    );
-  } else {
-    extras.push(
-      "Modo de idioma automático: detecta si la entrada está en Maya, Náhuatl o Español, y responde exactamente en ese mismo idioma."
+function buildCopyText(msg: ChatMessage): string {
+  const parts: string[] = [msg.text];
+  if (msg.pasos && msg.pasos.length > 0) {
+    parts.push(
+      msg.pasos.map((p, idx) => `${idx + 1}. ${p}`).join("\n")
     );
   }
-  if (voiceMode) {
-    extras.push(
-      "Esta respuesta podrá ser escuchada en voz alta. Redáctala con frases claras, cálidas y directas, evitando tablas complejas o símbolos raros."
-    );
+  if (msg.consejoPractico) {
+    parts.push(`Consejo práctico: ${msg.consejoPractico}`);
   }
-  return `${BASE_SYSTEM_PROMPT}\n\nContexto adicional:\n${extras.join("\n")}`;
+  if (msg.resumenEs) {
+    parts.push(`Versión en español: ${msg.resumenEs}`);
+  }
+  if (msg.derivacion) {
+    parts.push(msg.derivacion);
+  }
+  return parts.join("\n\n");
 }
 
-function parseStructuredReply(
-  rawText: string | undefined,
-  fallbackLanguage: ConversationLanguage
-): { detectedLanguage: DetectedLanguage; reply: string } {
-  const defaultLang: DetectedLanguage =
-    fallbackLanguage === "auto" ? "espanol" : fallbackLanguage;
-  const trimmed = rawText?.trim() || "";
-  if (!trimmed) {
-    return {
-      detectedLanguage: defaultLang,
-      reply:
-        "No pude generar una respuesta clara. ¿Podrías reformular tu duda?",
-    };
-  }
-  try {
-    const parsed = JSON.parse(trimmed) as {
-      detectedLanguage?: string;
-      reply?: string;
-    };
-    const lang: DetectedLanguage =
-      parsed.detectedLanguage === "maya" ||
-      parsed.detectedLanguage === "nahuatl" ||
-      parsed.detectedLanguage === "espanol"
-        ? parsed.detectedLanguage
-        : defaultLang;
-    const reply =
-      typeof parsed.reply === "string" && parsed.reply.trim()
-        ? parsed.reply.trim()
-        : trimmed;
-    return { detectedLanguage: lang, reply };
-  } catch {
-    return { detectedLanguage: defaultLang, reply: trimmed };
-  }
-}
-
-function formatGeminiErrorMessage(error: unknown): string {
-  const raw =
-    error instanceof Error ? error.message : "Error inesperado al consultar Gemini.";
-  if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes('"code":429')) {
-    return "Se alcanzó el límite de cuota de la API de Gemini (429 RESOURCE_EXHAUSTED). Verifica tu plan o selecciona una clave de API con facturación habilitada en Settings > Secrets.";
-  }
-  if (
-    raw.includes("PERMISSION_DENIED") ||
-    raw.includes("API_KEY_INVALID") ||
-    raw.includes('"code":403')
-  ) {
-    return "La clave de API de Gemini no tiene permisos o no es válida. Verifica GEMINI_API_KEY en Settings > Secrets.";
-  }
-  return raw;
-}
-
-async function blobToBase64(blob: Blob): Promise<string> {
-  const buffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
+function buildAssistantMessage(
+  id: string,
+  mode: InputMode,
+  data: ChatApiData
+): ChatMessage {
+  return {
+    id,
+    sender: "assistant",
+    text: data.resumen,
+    mode,
+    timestamp: formatTimeNow(),
+    detectedLanguage: data.idioma_detectado,
+    idiomaEstado: data.idioma_estado,
+    puedeConfirmar: data.puede_confirmar,
+    origen: data.origen,
+    resumenEs: data.resumen_es,
+    notaIdioma: data.nota_idioma,
+    pasos: data.pasos,
+    consejoPractico: data.consejo_practico,
+    derivacion: data.derivacion,
+    fuentes: data.fuentes,
+  };
 }
 
 export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
@@ -248,25 +338,31 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     useState<ConversationLanguage>("auto");
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [history, setHistory] = useState<HistoryTurn[]>([]);
+  const [history, setHistory] = useState<HistorialTurn[]>([]);
   const [textInput, setTextInput] = useState("");
+  const [pendingImage, setPendingImage] = useState<PendingImage | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [voiceModeLabel, setVoiceModeLabel] = useState<string>("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [autoSpeakVoice, setAutoSpeakVoice] = useState(true);
 
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
+  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedGuideId, setSelectedGuideId] = useState<string>("curp");
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const speechRecognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const speechTranscriptRef = useRef<string>("");
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
-  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -293,8 +389,8 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
-      if (activeAudioRef.current) {
-        activeAudioRef.current.pause();
+      if (speechRecognitionRef.current) {
+        speechRecognitionRef.current.abort();
       }
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
@@ -303,14 +399,11 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
   }, []);
 
   function stopCurrentAudio() {
-    if (activeAudioRef.current) {
-      activeAudioRef.current.pause();
-      activeAudioRef.current = null;
-    }
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
     setPlayingMessageId(null);
+    setSpeechNotice(null);
   }
 
   function handleResetChat() {
@@ -318,105 +411,121 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     setMessages([]);
     setHistory([]);
     setVoiceError(null);
+    setImageError(null);
+    setPendingImage(null);
     setTextInput("");
   }
 
-  async function speakText(
-    messageId: string,
-    text: string,
-    language?: DetectedLanguage
-  ) {
-    if (playingMessageId === messageId) {
+  function speakMessage(msg: ChatMessage) {
+    if (playingMessageId === msg.id) {
       stopCurrentAudio();
       return;
     }
 
     stopCurrentAudio();
-    setPlayingMessageId(messageId);
 
-    try {
-      const spokenText = text
-        .replace(/\*\*(.*?)\*\*/g, "$1")
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-        .replace(/[#`>*_]/g, "")
-        .trim()
-        .slice(0, 1800);
-
-      if (spokenText) {
-        const styleByLanguage =
-          language === "maya"
-            ? "Warm, patient, clear educational mentor speaking in Yucatec Maya"
-            : language === "nahuatl"
-            ? "Warm, patient, clear educational mentor speaking in Nahuatl"
-            : "Warm, patient, clear Mexican Spanish educational mentor";
-
-        const ai = getAiClient("v1beta");
-        const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash-lite-tts",
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: spokenText,
-                  speechMetadata: {
-                    style: styleByLanguage,
-                  },
-                },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: "Kore" },
-              },
-            },
-          },
-        });
-
-        const inlineAudio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        if (inlineAudio?.data) {
-          const audio = new Audio(
-            `data:${inlineAudio.mimeType || "audio/wav"};base64,${inlineAudio.data}`
-          );
-          activeAudioRef.current = audio;
-          audio.onended = () => setPlayingMessageId(null);
-          audio.onerror = () => setPlayingMessageId(null);
-          await audio.play();
-          return;
-        }
-      }
-    } catch {
-      // Fallback al sintetizador del navegador si la llamada TTS falla
+    if (!("speechSynthesis" in window)) {
+      setVoiceError(
+        "Tu navegador no incluye lectura en voz alta (speechSynthesis)."
+      );
+      return;
     }
 
-    if ("speechSynthesis" in window) {
-      const clean = text.replace(/\*\*/g, "").replace(/[#`>*_]/g, "");
-      const utterance = new SpeechSynthesisUtterance(clean);
-      utterance.lang = "es-MX";
-      utterance.rate = 0.96;
-      utterance.onend = () => setPlayingMessageId(null);
-      utterance.onerror = () => setPlayingMessageId(null);
-      window.speechSynthesis.speak(utterance);
+    const isIndigenous =
+      msg.detectedLanguage === "maya" || msg.detectedLanguage === "nahuatl";
+
+    let textToSpeak = "";
+    if (isIndigenous) {
+      textToSpeak = (msg.resumenEs || "").trim();
+      setSpeechNotice(
+        "Aviso: La lectura en voz alta se reproduce en español usando el resumen en español."
+      );
     } else {
-      setPlayingMessageId(null);
+      const stepsText =
+        msg.pasos && msg.pasos.length > 0
+          ? msg.pasos.map((s, idx) => `Paso ${idx + 1}: ${s}`).join(". ")
+          : "";
+      textToSpeak = [msg.text, stepsText, msg.consejoPractico]
+        .filter(Boolean)
+        .join(". ");
+      setSpeechNotice(null);
+    }
+
+    const clean = textToSpeak
+      .replace(/\*\*(.*?)\*\*/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[#`>*_]/g, "")
+      .trim();
+
+    if (!clean) {
+      return;
+    }
+
+    setPlayingMessageId(msg.id);
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = "es-MX";
+    utterance.rate = 0.9;
+    utterance.onend = () => setPlayingMessageId(null);
+    utterance.onerror = () => setPlayingMessageId(null);
+    window.speechSynthesis.speak(utterance);
+  }
+
+  async function handleImageSelected(
+    event: React.ChangeEvent<HTMLInputElement>
+  ) {
+    setImageError(null);
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      setImageError("Formato de imagen no válido. Usa JPG, PNG o WebP.");
+      return;
+    }
+
+    try {
+      const compressed = await compressImageInBrowser(file);
+      setPendingImage(compressed);
+    } catch (err) {
+      setImageError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo preparar la imagen seleccionada."
+      );
     }
   }
 
-  async function sendTextMessage(overrideText?: string) {
+  async function sendTextMessage(
+    overrideText?: string,
+    overrideLanguage?: ConversationLanguage,
+    viaVoice = false
+  ) {
     const content = (overrideText ?? textInput).trim();
-    if (!content || isLoading) return;
+    const attachedImage = overrideText ? null : pendingImage;
+    if ((!content && !attachedImage) || isLoading) return;
 
     setVoiceError(null);
-    if (!overrideText) setTextInput("");
+    setImageError(null);
+    if (!overrideText) {
+      setTextInput("");
+      setPendingImage(null);
+    }
+
+    const activeLang = overrideLanguage ?? selectedLanguage;
+    if (overrideLanguage) {
+      setSelectedLanguage(overrideLanguage);
+    }
+
+    const userDisplay =
+      content || "Imagen adjunta de documento o aviso escolar.";
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       sender: "user",
-      text: content,
-      mode: "texto",
+      text: userDisplay,
+      mode: viaVoice ? "voz" : "texto",
+      hasImage: Boolean(attachedImage),
       timestamp: formatTimeNow(),
     };
 
@@ -424,54 +533,62 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     setIsLoading(true);
 
     try {
-      const safeHistory = history.slice(-12);
-      const ai = getAiClient("v1beta");
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: [...safeHistory, { role: "user", parts: [{ text: content }] }],
-        config: {
-          systemInstruction: buildSystemPrompt(
-            selectedState,
-            selectedLevel,
-            false,
-            selectedLanguage
-          ),
-          responseMimeType: "application/json",
-          responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+      if (!navigator.onLine) {
+        throw new Error(
+          "Sin conexión a internet. Verifica tu red e intenta de nuevo."
+        );
+      }
 
-      const { detectedLanguage, reply } = parseStructuredReply(
-        response.text,
-        selectedLanguage
-      );
-
-      const assistantMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
-        sender: "assistant",
-        text: reply,
-        mode: "texto",
-        timestamp: formatTimeNow(),
-        detectedLanguage,
-        sources: [],
+      const payload: Record<string, unknown> = {
+        pregunta: content,
+        estado: selectedState,
+        nivel: selectedLevel,
+        idioma: activeLang,
+        historial: history.slice(-6),
       };
 
+      if (attachedImage) {
+        payload.imagen_base64 = attachedImage.base64;
+        payload.imagen_mime = attachedImage.mime;
+      }
+
+      const res = await fetch(API_ENDPOINTS.chat, {
+        method: "POST",
+        headers: getApiHeaders(true),
+        body: JSON.stringify(payload),
+      });
+
+      const data = await parsePhpApiResponse(res);
+      const assistantMsg = buildAssistantMessage(
+        `a-${Date.now()}`,
+        viaVoice ? "voz" : "texto",
+        data
+      );
+
       setMessages((prev) => [...prev, assistantMsg]);
-      setHistory([
-        ...safeHistory,
-        { role: "user", parts: [{ text: content }] },
-        { role: "model", parts: [{ text: reply }] },
-      ]);
+      setHistory((prev) =>
+        [
+          ...prev,
+          { rol: "user" as const, texto: userDisplay },
+          { rol: "model" as const, texto: data.resumen },
+        ].slice(-6)
+      );
+
+      if (viaVoice && autoSpeakVoice) {
+        speakMessage(assistantMsg);
+      }
     } catch (err) {
-      const errText = formatGeminiErrorMessage(err);
+      const errText =
+        err instanceof Error
+          ? err.message
+          : "No pude conectarme con el servidor de Tu Puente. Revisa tu conexión.";
       setMessages((prev) => [
         ...prev,
         {
           id: `e-${Date.now()}`,
           sender: "assistant",
           text: `No fue posible responder en este momento: ${errText}`,
-          mode: "texto",
+          mode: viaVoice ? "voz" : "texto",
           timestamp: formatTimeNow(),
           isError: true,
         },
@@ -481,13 +598,17 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     }
   }
 
-  async function startRecording() {
-    if (isRecording || isLoading) return;
-    setVoiceError(null);
+  function clearTimer() {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }
 
+  async function startMediaRecorderFallback() {
     if (!navigator.mediaDevices?.getUserMedia) {
       setVoiceError(
-        "Tu navegador no permite grabar audio desde este contexto. Usa el modo de texto o abre la app en HTTPS / localhost."
+        "Tu navegador no permite grabar audio desde este contexto. Recuerda abrir la app con HTTPS o usa el modo Escribir duda."
       );
       return;
     }
@@ -500,6 +621,8 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
         ? "audio/webm"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
         : "";
 
       const recorder = preferredMime
@@ -522,11 +645,18 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
           setVoiceError("No se capturó audio. Intenta hablar unos segundos más.");
           return;
         }
-        const blob = new Blob(chunks, {
-          type: recorder.mimeType || "audio/webm",
-        });
+        const rawMime = recorder.mimeType || "audio/webm";
+        const blob = new Blob(chunks, { type: rawMime });
         if (blob.size < 800) {
-          setVoiceError("La nota de voz fue muy corta. Mantén presionado al hablar.");
+          setVoiceError(
+            "La nota de voz fue muy corta. Mantén presionado al hablar."
+          );
+          return;
+        }
+        if (blob.size > 2 * 1024 * 1024) {
+          setVoiceError(
+            "La nota de voz superó los 2 MB. Intenta hacer una pregunta más breve."
+          );
           return;
         }
         void sendAudioBlob(blob);
@@ -534,26 +664,116 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
 
       mediaRecorderRef.current = recorder;
       recorder.start(250);
+      setVoiceModeLabel("Grabando audio...");
       setIsRecording(true);
       setRecordingSeconds(0);
-
       timerRef.current = window.setInterval(() => {
         setRecordingSeconds((sec) => sec + 1);
       }, 1000);
     } catch {
       setVoiceError(
-        "Necesitamos permiso de micrófono para escucharte. Puedes activar el permiso en tu navegador o cambiar a Escribir duda."
+        "Necesitamos permiso de micrófono para escucharte (requiere conexión HTTPS). Puedes activar el permiso o cambiar a Escribir duda."
       );
     }
+  }
+
+  async function startRecording() {
+    if (isRecording || isLoading) return;
+    setVoiceError(null);
+
+    if (
+      window.location.protocol !== "https:" &&
+      window.location.hostname !== "localhost" &&
+      window.location.hostname !== "127.0.0.1"
+    ) {
+      setVoiceError(
+        "El uso del micrófono requiere conexión segura HTTPS. Abre https://clubdecienciafronteriza.com/tupuente/app/ o usa el modo de texto."
+      );
+      return;
+    }
+
+    const SpeechRecognitionCtor = getSpeechRecognitionCtor();
+    const shouldTryWebSpeech =
+      Boolean(SpeechRecognitionCtor) &&
+      (selectedLanguage === "auto" || selectedLanguage === "espanol");
+
+    if (shouldTryWebSpeech && SpeechRecognitionCtor) {
+      try {
+        const recognition = new SpeechRecognitionCtor();
+        recognition.lang = "es-MX";
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+        recognition.continuous = false;
+        speechTranscriptRef.current = "";
+
+        recognition.onresult = (event) => {
+          let combined = "";
+          for (let i = 0; i < event.results.length; i += 1) {
+            combined += event.results[i][0]?.transcript || "";
+          }
+          speechTranscriptRef.current = combined.trim();
+        };
+
+        recognition.onerror = (event) => {
+          clearTimer();
+          setIsRecording(false);
+          speechRecognitionRef.current = null;
+
+          if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+            setVoiceError(
+              "Permiso de micrófono denegado. Actívalo en tu navegador (requiere HTTPS) o cambia a Escribir duda."
+            );
+            return;
+          }
+          if (event.error === "aborted") {
+            return;
+          }
+          // Respaldo automático con MediaRecorder -> voz.php si Web Speech falla
+          void startMediaRecorderFallback();
+        };
+
+        recognition.onend = () => {
+          clearTimer();
+          setIsRecording(false);
+          speechRecognitionRef.current = null;
+          const captured = speechTranscriptRef.current.trim();
+          speechTranscriptRef.current = "";
+          if (captured) {
+            void sendTextMessage(captured, selectedLanguage, true);
+          }
+        };
+
+        speechRecognitionRef.current = recognition;
+        recognition.start();
+        setVoiceModeLabel("Escuchando (es-MX)...");
+        setIsRecording(true);
+        setRecordingSeconds(0);
+        timerRef.current = window.setInterval(() => {
+          setRecordingSeconds((sec) => sec + 1);
+        }, 1000);
+        return;
+      } catch {
+        speechRecognitionRef.current = null;
+      }
+    }
+
+    await startMediaRecorderFallback();
   }
 
   function stopRecording() {
     if (!isRecording) return;
     setIsRecording(false);
-    if (timerRef.current) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
+    clearTimer();
+
+    if (speechRecognitionRef.current) {
+      try {
+        speechRecognitionRef.current.stop();
+      } catch {
+        speechRecognitionRef.current.abort();
+      }
+      return;
     }
+
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") {
       recorder.stop();
@@ -565,99 +785,71 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
     setVoiceError(null);
 
     try {
-      const ai = getAiClient("v1beta");
-      const audioBase64 = await blobToBase64(audioBlob);
-      const mimeType =
-        (audioBlob.type || "audio/webm").split(";")[0].trim() || "audio/webm";
-
-      // Paso 1: Transcripción multilingüe (Español, Maya o Náhuatl) sin traducir
-      const transcriptionResponse = await ai.models.generateContent({
-        model: "gemini-3.5-transcribe",
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: audioBase64,
-              },
-            },
-            {
-              text: "Transcribe exactamente lo que dice la persona respetando su idioma original (Español, Maya yucateco / Maaya t'aan o Náhuatl). NO traduzcas al español si habla en maya o náhuatl. Si no se escucha habla clara, responde únicamente: [Audio sin voz clara].",
-            },
-          ],
-        },
-      });
-
-      const transcript = transcriptionResponse.text?.trim() || "";
-      if (!transcript || transcript === "[Audio sin voz clara]") {
-        setVoiceError(
-          "No logré escuchar tu voz con claridad. Mantén presionado el botón e intenta hablar cerca del micrófono."
+      if (!navigator.onLine) {
+        throw new Error(
+          "Sin conexión a internet. Verifica tu red e intenta de nuevo."
         );
-        return;
       }
 
-      // Paso 2: Respuesta educativa clara en el idioma detectado o solicitado
-      const safeHistory = history.slice(-12);
-      const answerResponse = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: [...safeHistory, { role: "user", parts: [{ text: transcript }] }],
-        config: {
-          systemInstruction: buildSystemPrompt(
-            selectedState,
-            selectedLevel,
-            true,
-            selectedLanguage
-          ),
-          responseMimeType: "application/json",
-          responseSchema: MULTILINGUAL_RESPONSE_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
+      const audioBase64 = await blobToBase64(audioBlob);
+      const cleanMime = (audioBlob.type || "audio/webm").split(";")[0].trim();
+
+      const res = await fetch(API_ENDPOINTS.voz, {
+        method: "POST",
+        headers: getApiHeaders(true),
+        body: JSON.stringify({
+          audio_base64: audioBase64,
+          audio_mime: cleanMime,
+          idioma: selectedLanguage,
+          estado: selectedState,
+          nivel: selectedLevel,
+          historial: history.slice(-6),
+        }),
       });
 
-      const { detectedLanguage, reply } = parseStructuredReply(
-        answerResponse.text,
-        selectedLanguage
-      );
+      const data = await parsePhpApiResponse(res);
+      const userTranscript = data.transcripcion || "Consulta enviada por voz";
 
       const userMsg: ChatMessage = {
         id: `uv-${Date.now()}`,
         sender: "user",
-        text: transcript,
+        text: userTranscript,
         mode: "voz",
         timestamp: formatTimeNow(),
       };
 
-      const assistantId = `av-${Date.now() + 1}`;
-      const assistantMsg: ChatMessage = {
-        id: assistantId,
-        sender: "assistant",
-        text: reply,
-        mode: "voz",
-        timestamp: formatTimeNow(),
-        detectedLanguage,
-        sources: [],
-      };
+      const assistantMsg = buildAssistantMessage(
+        `av-${Date.now() + 1}`,
+        "voz",
+        data
+      );
 
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
-      setHistory([
-        ...safeHistory,
-        { role: "user", parts: [{ text: transcript }] },
-        { role: "model", parts: [{ text: reply }] },
-      ]);
+      setHistory((prev) =>
+        [
+          ...prev,
+          { rol: "user" as const, texto: userTranscript },
+          { rol: "model" as const, texto: data.resumen },
+        ].slice(-6)
+      );
 
-      if (autoSpeakVoice && reply) {
-        void speakText(assistantId, reply, detectedLanguage);
+      if (autoSpeakVoice) {
+        speakMessage(assistantMsg);
       }
     } catch (err) {
-      setVoiceError(formatGeminiErrorMessage(err));
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : "No se pudo procesar tu nota de voz.";
+      setVoiceError(errMsg);
     } finally {
       setIsLoading(false);
     }
   }
 
-  function handleCopyMessage(id: string, text: string) {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
+  function handleCopyMessage(msg: ChatMessage) {
+    navigator.clipboard.writeText(buildCopyText(msg));
+    setCopiedId(msg.id);
     window.setTimeout(() => setCopiedId(null), 1800);
   }
 
@@ -704,7 +896,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Dos botones grandes de modo (fiel al boceto original, accesibles >= 48px) */}
+      {/* Dos botones grandes de modo (>= 48px) */}
       <div className="p-4 sm:p-5 border-b border-stone-200 grid grid-cols-2 gap-3 bg-white">
         <button
           type="button"
@@ -736,7 +928,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                 inputMode === "texto" ? "text-rose-100" : "text-stone-500"
               }`}
             >
-              Por chat o teclado
+              Texto o foto de aviso
             </div>
           </div>
         </button>
@@ -781,6 +973,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
           <select
             value={selectedState}
             onChange={(e) => setSelectedState(e.target.value)}
+            aria-label="Seleccionar estado"
             className="bg-transparent text-stone-900 font-medium focus:outline-none text-right min-w-0 truncate cursor-pointer"
           >
             {MEXICAN_STATES.map((st) => (
@@ -796,6 +989,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
           <select
             value={selectedLevel}
             onChange={(e) => setSelectedLevel(e.target.value)}
+            aria-label="Seleccionar nivel educativo"
             className="bg-transparent text-stone-900 font-medium focus:outline-none text-right min-w-0 truncate cursor-pointer"
           >
             {EDUCATION_LEVELS.map((lvl) => (
@@ -813,12 +1007,13 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
             onChange={(e) =>
               setSelectedLanguage(e.target.value as ConversationLanguage)
             }
+            aria-label="Seleccionar idioma de respuesta"
             className="bg-transparent text-stone-900 font-medium focus:outline-none text-right min-w-0 truncate cursor-pointer"
           >
             <option value="auto">Detectar (ES / Maya / Náhuatl)</option>
             <option value="espanol">Español</option>
-            <option value="maya">Maya (Maaya t'aan)</option>
-            <option value="nahuatl">Náhuatl</option>
+            <option value="maya">Maya (en validación)</option>
+            <option value="nahuatl">Náhuatl (en validación)</option>
           </select>
         </label>
       </div>
@@ -835,7 +1030,10 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
               ¡Hola! Soy Tu Puente, tu guía de trámites escolares.
             </p>
             <p className="text-sm text-stone-600 leading-relaxed">
-              Puedes preguntarme en <strong>Español</strong>, <strong>Maya</strong> o <strong>Náhuatl</strong>. Detecto tu idioma automáticamente para responderte igual, paso a paso, sobre tu CURP, Acta de Nacimiento, inscripciones o becas.
+              Pregúntame en <strong>Español</strong>, <strong>Maya</strong> o{" "}
+              <strong>Náhuatl</strong> sobre tu CURP, Acta de Nacimiento,
+              inscripciones o becas. También puedes adjuntar una foto de un
+              aviso escolar (sin datos personales).
             </p>
             <div className="pt-1 flex flex-wrap gap-2">
               {TRAMITES_DATA.slice(0, 3).map((t) => (
@@ -855,17 +1053,16 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
             </div>
             <div className="pt-2 border-t border-stone-100 space-y-1.5">
               <p className="text-xs font-semibold text-stone-500">
-                Prueba conversar en Maya o Náhuatl:
+                Prueba conversar en Maya o Náhuatl (traducción en validación):
               </p>
               <div className="flex flex-wrap gap-2">
                 {INDIGENOUS_SAMPLE_PROMPTS.map((sample) => (
                   <button
                     key={sample.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedLanguage("auto");
-                      void sendTextMessage(sample.prompt);
-                    }}
+                    onClick={() =>
+                      void sendTextMessage(sample.prompt, sample.language)
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#FAF8F5] hover:bg-stone-100 text-stone-800 border border-stone-200 rounded-xl transition-colors cursor-pointer"
                   >
                     <span className="font-bold text-[#226628]">
@@ -892,7 +1089,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                 }`}
               >
                 <div
-                  className={`max-w-[88%] rounded-2xl px-4 py-3.5 ${
+                  className={`max-w-[90%] rounded-2xl px-4 py-3.5 ${
                     isUser
                       ? "bg-[#C8195B] text-white rounded-tr-xs"
                       : msg.isError
@@ -900,14 +1097,10 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                       : "bg-white text-stone-800 border border-stone-200 rounded-tl-xs"
                   }`}
                 >
-                  <MarkdownMessage
-                    text={msg.text}
-                    sources={msg.sources}
-                    isUser={isUser}
-                  />
+                  <MarkdownMessage message={msg} isUser={isUser} />
                 </div>
 
-                <div className="mt-1.5 flex items-center gap-3 px-1 text-xs text-stone-500">
+                <div className="mt-1.5 flex flex-wrap items-center gap-3 px-1 text-xs text-stone-500">
                   <span className="tabular-nums">
                     {isUser
                       ? msg.mode === "voz"
@@ -915,7 +1108,11 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                         : `Tú · ${msg.timestamp}`
                       : `Tu Puente · ${msg.timestamp}${
                           msg.detectedLanguage
-                            ? ` · ${LANGUAGE_LABELS[msg.detectedLanguage]}`
+                            ? ` · ${LANGUAGE_LABELS[msg.detectedLanguage]}${
+                                msg.idiomaEstado === "en validación"
+                                  ? " (en validación)"
+                                  : ""
+                              }`
                             : ""
                         }`}
                   </span>
@@ -924,8 +1121,11 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                     <>
                       <button
                         type="button"
-                        onClick={() =>
-                          void speakText(msg.id, msg.text, msg.detectedLanguage)
+                        onClick={() => speakMessage(msg)}
+                        aria-label={
+                          isPlaying
+                            ? "Detener lectura en voz alta"
+                            : "Escuchar respuesta en voz alta"
                         }
                         className="inline-flex items-center gap-1 font-semibold text-[#226628] hover:text-[#184D1D] cursor-pointer"
                       >
@@ -937,14 +1137,15 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                         ) : (
                           <>
                             <Volume2 className="w-3.5 h-3.5" />
-                            <span>Escuchar</span>
+                            <span>Escuchar (ES)</span>
                           </>
                         )}
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => handleCopyMessage(msg.id, msg.text)}
+                        onClick={() => handleCopyMessage(msg)}
+                        aria-label="Copiar respuesta"
                         className="inline-flex items-center gap-1 font-medium text-stone-600 hover:text-stone-900 cursor-pointer"
                       >
                         {copiedId === msg.id ? (
@@ -962,6 +1163,12 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                     </>
                   )}
                 </div>
+
+                {isPlaying && speechNotice && (
+                  <p className="mt-1 px-1 text-[11px] font-medium text-[#9A7148]">
+                    {speechNotice}
+                  </p>
+                )}
               </div>
             );
           })
@@ -979,31 +1186,91 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
 
       {/* Zona de entrada según modo */}
       {inputMode === "texto" ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void sendTextMessage();
-          }}
-          className="p-3.5 sm:p-4 border-t border-stone-200 bg-white flex items-center gap-2.5"
-        >
-          <input
-            type="text"
-            value={textInput}
-            onChange={(e) => setTextInput(e.target.value)}
-            placeholder="Escribe en español, maya o náhuatl (ej. Bix je'el in jóok'sik in CURP?)"
-            disabled={isLoading}
-            className="flex-1 min-w-0 px-4 py-3 text-sm bg-[#FAF8F5] border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C8195B]/30 focus:border-[#C8195B]"
-          />
-          <button
-            type="submit"
-            disabled={isLoading || !textInput.trim()}
-            aria-label="Enviar mensaje"
-            className="min-w-[46px] min-h-[46px] px-4 bg-[#C8195B] hover:bg-[#A6124A] disabled:opacity-45 text-white border-[#ffffff] rounded-xl flex items-center justify-center gap-2 font-semibold text-sm transition-colors cursor-pointer shrink-0"
+        <div className="p-3.5 sm:p-4 border-t border-stone-200 bg-white space-y-2.5">
+          {imageError && (
+            <div className="bg-rose-50 border border-rose-200 text-rose-900 rounded-xl px-3 py-2 text-xs">
+              {imageError}
+            </div>
+          )}
+
+          {pendingImage && (
+            <div className="flex items-center justify-between gap-3 bg-[#FAF8F5] border border-stone-200 rounded-xl p-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={pendingImage.previewUrl}
+                  alt="Vista previa del aviso adjunto"
+                  className="w-11 h-11 rounded-lg object-cover border border-stone-200 shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-stone-800 truncate">
+                    {pendingImage.name}
+                  </p>
+                  <p className="text-[11px] text-stone-500">
+                    Comprimida automáticamente (máx. 1280 px)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingImage(null)}
+                aria-label="Quitar imagen adjunta"
+                className="p-1.5 text-stone-500 hover:text-stone-900 rounded-lg hover:bg-stone-200/60 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendTextMessage();
+            }}
+            className="flex items-center gap-2"
           >
-            <Send className="w-4 h-4" />
-            <span className="hidden sm:inline">Enviar</span>
-          </button>
-        </form>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(e) => void handleImageSelected(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isLoading}
+              title="Adjuntar foto de aviso o documento (sin CURP ni identificaciones)"
+              aria-label="Adjuntar foto de aviso o documento escolar"
+              className="min-w-[46px] min-h-[46px] px-3 bg-[#FAF8F5] hover:bg-stone-100 text-stone-700 border border-stone-300 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
+            >
+              <ImagePlus className="w-4 h-4" />
+            </button>
+
+            <input
+              type="text"
+              value={textInput}
+              onChange={(e) => setTextInput(e.target.value)}
+              placeholder="Escribe en español, maya o náhuatl..."
+              disabled={isLoading}
+              aria-label="Escribe tu duda educativa"
+              className="flex-1 min-w-0 px-4 py-3 text-sm bg-[#FAF8F5] border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C8195B]/30 focus:border-[#C8195B]"
+            />
+
+            <button
+              type="submit"
+              disabled={isLoading || (!textInput.trim() && !pendingImage)}
+              aria-label="Enviar mensaje"
+              className="min-w-[46px] min-h-[46px] px-4 bg-[#C8195B] hover:bg-[#A6124A] disabled:opacity-45 text-white rounded-xl flex items-center justify-center gap-2 font-semibold text-sm transition-colors cursor-pointer shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              <span className="hidden sm:inline">Enviar</span>
+            </button>
+          </form>
+
+          <p className="text-[11px] text-stone-500">
+            Privacidad: nunca envíes CURP, domicilio, identificaciones ni datos económicos.
+          </p>
+        </div>
       ) : (
         <div className="p-4 sm:p-5 border-t border-stone-200 bg-white flex flex-col items-center gap-3">
           {voiceError && (
@@ -1040,7 +1307,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
             <div className="text-left space-y-1">
               <p className="text-sm font-bold text-stone-900 tabular-nums">
                 {isRecording
-                  ? `Grabando... ${recordingSeconds}s (suelta para enviar)`
+                  ? `${voiceModeLabel} ${recordingSeconds}s (suelta para enviar)`
                   : isLoading
                   ? "Escuchando y preparando respuesta..."
                   : "Mantén presionado para hablar"}
@@ -1068,12 +1335,14 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
               onChange={(e) => setAutoSpeakVoice(e.target.checked)}
               className="rounded border-stone-300 text-[#226628] focus:ring-[#226628]"
             />
-            <span>Leer la respuesta en voz alta automáticamente</span>
+            <span>Leer la respuesta en voz alta (en español) automáticamente</span>
           </label>
+          <p className="text-[11px] text-stone-500 text-center">
+            El micrófono requiere HTTPS; los audios no se guardan en el servidor.
+          </p>
         </div>
       )}
 
-      {/* En modo móvil mostramos los trámites rápidos integrados abajo tal como el boceto */}
       {frameMode === "mobile" && (
         <div className="p-4 border-t border-stone-200 bg-[#FAF8F5]">
           <p className="text-xs font-bold text-stone-700 mb-2.5">
@@ -1103,18 +1372,16 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
 
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      {/* Barra superior del espacio de trabajo */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <p className="text-xs font-semibold text-[#9A7148]">
-            Prototipo interactivo funcional · Gemini + Búsqueda Oficial
+            Prototipo funcional · Catálogo oficial verificado + Respaldo Gemini
           </p>
           <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-stone-900 text-balance">
             Orientación educativa por texto y voz
           </h1>
         </div>
 
-        {/* Selector Vista Desktop vs Vista Boceto Móvil */}
         <div className="flex items-center gap-1 p-1 bg-stone-200/75 rounded-xl w-fit shrink-0">
           <button
             type="button"
@@ -1152,7 +1419,7 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
                 Modo de demostración móvil (390 px)
               </h2>
               <p className="text-sm text-stone-600 leading-relaxed">
-                Esta vista permite probar y capturar el boceto en formato de teléfono inteligente, manteniendo botones amplios pensados para el pulgar y lectura cómoda en pantallas pequeñas.
+                Permite probar el diseño en pantalla de teléfono inteligente con botones táctiles amplios y lectura cómoda.
               </p>
             </div>
 
@@ -1189,10 +1456,8 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Columna principal del asistente */}
           <div className="lg:col-span-7">{assistantPanel}</div>
 
-          {/* Columna lateral de trámites comunes y guía rápida */}
           <aside className="lg:col-span-5 space-y-5">
             <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-4">
               <div>
@@ -1237,7 +1502,6 @@ export const AssistantWorkspace: React.FC<AssistantWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Tarjeta informativa del trámite seleccionado */}
             <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between gap-2 text-xs text-stone-500">
                 <span className="font-semibold text-[#9A7148]">

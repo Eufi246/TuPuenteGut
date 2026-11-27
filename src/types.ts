@@ -6,14 +6,34 @@ export type ConversationLanguage = "auto" | "espanol" | "maya" | "nahuatl";
 
 export type DetectedLanguage = "espanol" | "maya" | "nahuatl";
 
-export interface GroundingSource {
-  title: string;
+export type LanguageValidationState = "activo" | "en validación";
+
+export type ResponseOrigin = "fuente_verificada" | "busqueda_web";
+
+export interface ApiFuente {
+  titulo: string;
   url: string;
+  fecha_consulta?: string;
 }
 
-export interface HistoryTurn {
-  role: "user" | "model";
-  parts: Array<{ text: string }>;
+export interface HistorialTurn {
+  rol: "user" | "model";
+  texto: string;
+}
+
+export interface ChatApiData {
+  idioma_detectado: DetectedLanguage;
+  idioma_estado: LanguageValidationState;
+  puede_confirmar: boolean;
+  origen: ResponseOrigin;
+  resumen: string;
+  resumen_es?: string;
+  nota_idioma?: string;
+  pasos: string[];
+  consejo_practico: string;
+  derivacion: string;
+  fuentes: ApiFuente[];
+  transcripcion?: string;
 }
 
 export interface ChatMessage {
@@ -22,8 +42,17 @@ export interface ChatMessage {
   text: string;
   mode: InputMode;
   timestamp: string;
+  hasImage?: boolean;
   detectedLanguage?: DetectedLanguage;
-  sources?: GroundingSource[];
+  idiomaEstado?: LanguageValidationState;
+  puedeConfirmar?: boolean;
+  origen?: ResponseOrigin;
+  resumenEs?: string;
+  notaIdioma?: string;
+  pasos?: string[];
+  consejoPractico?: string;
+  derivacion?: string;
+  fuentes?: ApiFuente[];
   isError?: boolean;
 }
 
@@ -42,14 +71,11 @@ export interface TramiteItem {
   practicalTip: string;
 }
 
-export interface HealthResponse {
-  status: string;
-  service: string;
-  models: {
-    chat: string;
-    transcribe: string;
-    tts: string;
-  };
-  apiKeyConfigured: boolean;
-  timestamp: string;
+export interface PingResponse {
+  ok: boolean;
+  php: string;
+  db: boolean;
+  curl: boolean;
+  config: boolean;
+  hora_servidor: string;
 }

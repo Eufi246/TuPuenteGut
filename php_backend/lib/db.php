@@ -24,6 +24,7 @@ function getDbConnection(): PDO
         PDO::ATTR_EMULATE_PREPARES => false,
         PDO::ATTR_TIMEOUT => 5,
     ]);
+    $pdo->exec("SET time_zone = '-07:00'");
 
     return $pdo;
 }

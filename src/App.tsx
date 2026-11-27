@@ -140,7 +140,7 @@ export default function App() {
               GitHub (TuPuenteGut)
             </a>
             <a
-              href="/assets/aistudio/Bitacora_de_Uso_Responsable_de_IA_-_Tu_Puente__1__d5832421.pdf"
+              href={`${import.meta.env.BASE_URL}assets/aistudio/Bitacora_de_Uso_Responsable_de_IA_-_Tu_Puente__1__d5832421.pdf`}
               target="_blank"
               rel="noopener noreferrer"
               className="font-medium text-stone-700 hover:text-[#226628] underline decoration-stone-300"

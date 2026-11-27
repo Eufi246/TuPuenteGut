@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS consultas (
   tema VARCHAR(32) NOT NULL,
   idioma VARCHAR(24) NOT NULL,
   idioma_estado VARCHAR(32) NOT NULL DEFAULT 'activo',
+  origen VARCHAR(32) NOT NULL DEFAULT 'ninguno',
   tiene_imagen TINYINT(1) NOT NULL DEFAULT 0,
+  tiene_audio TINYINT(1) NOT NULL DEFAULT 0,
   puede_confirmar TINYINT(1) NOT NULL DEFAULT 0,
   fuentes_usadas TINYINT UNSIGNED NOT NULL DEFAULT 0,
   estado_http SMALLINT UNSIGNED NOT NULL DEFAULT 200,
@@ -31,7 +33,8 @@ CREATE TABLE IF NOT EXISTS consultas (
   creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   INDEX idx_creado_en (creado_en),
-  INDEX idx_tema_idioma (tema, idioma)
+  INDEX idx_tema_idioma (tema, idioma),
+  INDEX idx_origen (origen)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS rate_limit (

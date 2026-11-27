@@ -9,14 +9,13 @@ import {
   Printer,
   RefreshCw,
 } from "lucide-react";
+import { API_ENDPOINTS, getApiHeaders } from "../config/api";
 import { AUDIT_COMPARISONS } from "../data/tramites";
-import { HealthResponse } from "../types";
+import { PingResponse } from "../types";
 
-const HERO_ILLUSTRATION_PATH =
-  "/src/assets/images/tu_puente_hero_1795717047272.jpg";
+const HERO_ILLUSTRATION_PATH = `${import.meta.env.BASE_URL}src/assets/images/tu_puente_hero_1795717047272.jpg`;
 const GITHUB_REPO_URL = "https://github.com/Eufi246/TuPuenteGut";
-const AI_LOG_PDF_PATH =
-  "/assets/aistudio/Bitacora_de_Uso_Responsable_de_IA_-_Tu_Puente__1__d5832421.pdf";
+const AI_LOG_PDF_PATH = `${import.meta.env.BASE_URL}assets/aistudio/Bitacora_de_Uso_Responsable_de_IA_-_Tu_Puente__1__d5832421.pdf`;
 
 function generateReadmeMarkdown(): string {
   return `# Tu Puente — Asistente Educativo Comunitario
@@ -30,130 +29,111 @@ function generateReadmeMarkdown(): string {
 
 ## 1. Resumen ejecutivo
 
-**Tu Puente** es una aplicación web de orientación educativa diseñada para acompañar a jóvenes de comunidades indígenas en México durante trámites escolares y de identidad, como CURP, actas de nacimiento, inscripciones, becas y pagos. Su propuesta innovadora combina comunicación accesible por texto y notas de voz (*Push-to-Talk*) con respuestas paso a paso en lenguaje claro, lectura en voz alta y verificación en portales oficiales mediante Gemini y búsqueda en Google. Con ello reduce barreras tecnológicas y burocráticas, acercando información confiable desde cualquier teléfono o computadora.
+**Tu Puente** es una aplicación web de orientación educativa (ODS 10 — Reducción de las desigualdades) diseñada para acompañar a jóvenes de 15 a 17 años y sus familias de comunidades indígenas en México durante trámites escolares y de identidad: CURP, actas de nacimiento, inscripciones a media superior y universidad, becas y pagos de fichas. Combina chat escrito, foto opcional de aviso escolar y voz con lectura en voz alta del navegador.
 
 ---
 
-## 2. Boceto y concepto
+## 2. Arquitectura actual (HostGator · PHP 8 + React estático)
 
-### Problema que atiende
-Muchos jóvenes provenientes de comunidades indígenas en México enfrentan dificultades para iniciar o continuar su trayectoria educativa debido a información dispersa, lenguaje burocrático técnico en portales gubernamentales y dudas sobre requisitos, pagos o convocatorias vigentes (como CURP, actas de nacimiento, fichas escolares y becas).
-
-### Propuesta de solución
-**Tu Puente** funciona como un guía cercano disponible por chat escrito o por notas de voz desde el navegador. Traduce procesos administrativos complejos en pasos cortos y concretos, permite contextualizar la consulta por estado y nivel educativo, ofrece accesos rápidos a los trámites más frecuentes y muestra enlaces a portales oficiales para verificar cada dato.
-
-### Alineación con los Objetivos de Desarrollo Sostenible (ODS)
-- **ODS 10 — Reducción de las desigualdades:** Disminuye la brecha informativa y digital que afecta a estudiantes de comunidades indígenas al facilitar el acceso a trámites de identidad, educación media superior, educación superior y programas de becas sin intermediarios.
-- **ODS 11 — Ciudades y comunidades sostenibles:** Fortalece la inclusión social y el vínculo entre comunidades rurales o indígenas y los servicios públicos y educativos, reduciendo traslados innecesarios por falta de documentación completa.
+- **Frontend estático (\`/tupuente/app/\`):** React 19, TypeScript, Vite 8 (\`base: '/tupuente/app/'\`), Tailwind CSS 4 y Lucide React.
+- **Backend PHP plano (\`/tupuente/api/\`):** PHP 8.3 con PDO sobre MySQL 8 (Percona), sin Composer ni Node en el servidor.
+- **Configuración fuera de \`public_html\`:** \`/home2/beceacbf/config/tupuente_config.php\`, donde viven \`GEMINI_API_KEY\`, \`GEMINI_MODEL\`, credenciales de MySQL, \`APP_TOKEN\`, límites de tamaño y tasa por minuto.
+- **Flujo de consulta (\`chat.php\` y \`voz.php\`):**
+  1. Busca fuentes oficiales activas y verificadas en MySQL (\`origen: "fuente_verificada"\`).
+  2. Si no existen fuentes locales verificadas, consulta la API REST \`v1beta\` de Google Gemini con búsqueda web (\`tools: [{google_search: {}}]\`), marcando \`puede_confirmar: false\` y \`origen: "busqueda_web"\`.
+  3. Para **Maya** o **Náhuatl**, marca \`idioma_estado: "en validación"\`, agrega \`resumen_es\` en español sencillo y muestra aviso comunitario.
+  4. Registra métricas anónimas en MySQL (\`consultas\`) sin guardar texto del usuario, imágenes ni audios.
 
 ---
 
 ## 3. Documentación funcional
 
-1. **Selector dual de comunicación (Escribir duda / Hablar):** Permite enviar preguntas por chat de texto o grabar una nota de voz manteniendo presionado el botón de micrófono (*Push-to-Talk*, compatible con pantalla táctil y ratón, además de modo clic).
-2. **Contexto regional y educativo:** Selectores de **Estado** de la República Mexicana y **Nivel** (*General*, *Secundaria / Media Superior*, *Universidad / Tecnológico* y *Trámite de Identidad*) para adaptar la orientación.
-3. **Transcripción automática y lectura en voz alta:** Las notas de voz se transcriben al historial y cada respuesta incluye un botón **Escuchar** (y lectura automática opcional) para reproducir la explicación en audio.
-4. **Trámites comunes y directorio de guías:** Accesos rápidos y sección dedicada (**Trámites y guías**) con filtros, buscador, requisitos habituales, costo estimado, consejos prácticos y consulta directa para CURP, Acta de Nacimiento, Inscripción Escolar, Becas Benito Juárez, Pagos/Fichas y Constancia de Estudios.
-5. **Fuentes oficiales verificables:** Debajo de cada respuesta se enlistan los enlaces consultados mediante búsqueda en Google.
-6. **Vista de demostración móvil y ficha técnica integrada:** Alternancia entre **Vista completa** y **Boceto móvil** (\`390 px\`) más documentación exportable.
+1. **Selector dual (Escribir duda / Hablar):** Chat por teclado (con foto comprimida opcional de aviso escolar) o consulta por voz usando \`SpeechRecognition\` (\`es-MX\`) del navegador con respaldo \`MediaRecorder\` hacia \`voz.php\`.
+2. **Contexto regional, nivel e idioma:** Selectores de **Estado**, **Nivel** e **Idioma** (\`Detectar\`, \`Español\`, \`Maya\`, \`Náhuatl\`).
+3. **Lectura en voz alta (\`speechSynthesis\`):** Reproduce la orientación directamente en el navegador (\`es-MX\`, velocidad \`0.9\`). Si la respuesta está en Maya o Náhuatl, lee el campo \`resumen_es\` e informa que la voz se reproduce en español.
+4. **Directorio de trámites frecuentes:** Pestaña **Trámites y guías** con filtros, requisitos habituales, costo estimado y enlaces a portales oficiales.
 
 ---
 
-## 4. Documentación técnica
+## 4. Compilación local y despliegue
 
-### Arquitectura general y stack tecnológico
-- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS 4, Lucide React.
-- **Backend:** Node.js, Express 4, Multer 2.5, \`dotenv\`, \`tsx\` en un único servicio en el puerto \`3000\`.
-- **Inteligencia Artificial:** SDK \`@google/genai\` (\`^3.6.1\`) ejecutado exclusivamente en el servidor (\`server.ts\`).
-
-### Integración de Gemini en el flujo de la aplicación
-- \`POST /api/chat/text\` → \`gemini-4-hydrogen\` + \`googleSearch\`: responde dudas escritas en pasos claros con fuentes oficiales.
-- \`POST /api/chat/audio\` → \`gemini-3.5-transcribe\` + \`gemini-4-hydrogen\`: transcribe la nota de voz en español y genera la respuesta educativa fundamentada.
-- \`POST /api/tts\` → \`gemini-3.8-flash-lite-tts\`: sintetiza la respuesta en audio WAV (\`audio/wav\`, voz \`Kore\`).
-- \`GET /api/health\` → Verifica el estado del servidor, los modelos y la disponibilidad de \`GEMINI_API_KEY\`.
-
----
-
-## 5. Manual de usuario
-
-### A. Acceso y ejecución local
-1. Clonar el repositorio: \`git clone https://github.com/Eufi246/TuPuenteGut.git\` y entrar a la carpeta \`TuPuenteGut\`
+1. Clonar el repositorio: \`git clone https://github.com/Eufi246/TuPuenteGut.git\` y entrar a \`TuPuenteGut\`
 2. Instalar dependencias: \`npm install\`
-3. Configurar \`GEMINI_API_KEY\` en el entorno o en \`.env\` local.
-4. Ejecutar \`npm run dev\` (o \`npm run build\` y \`npm start\`) y abrir \`http://localhost:3000\`.
-
-### B. Uso paso a paso
-1. Elige **Escribir duda** o **Hablar** en **Prototipo en vivo**.
-2. Selecciona opcionalmente tu **Estado** y **Nivel**.
-3. Escribe tu pregunta o presiona un botón de **Trámites comunes**.
-4. Si usas voz, permite el micrófono, mantén presionado el botón para hablar y suéltalo para enviar.
-5. Escucha, copia o revisa los enlaces oficiales, o explora la pestaña **Trámites y guías**.
+3. Crear \`.env.local\` (no subir a GitHub) con \`VITE_APP_TOKEN=...\`
+4. Compilar archivos estáticos: \`npm run build\`
+5. Subir \`dist/\` a \`/home2/beceacbf/public_html/tupuente/app/\` y \`php_backend/\` a \`/home2/beceacbf/public_html/tupuente/\`.
 
 ---
 
-## 6. Accesibilidad e impacto
+## 5. Futuro alcance (siguiente versión funcional)
 
-- **Interacción por voz y lectura asistida** para facilitar el uso desde teléfonos celulares.
-- **Lenguaje claro y sin tecnicismos** con pasos numerados y consejos prácticos.
-- **Botones amplios y diseño responsivo** aptos para uso táctil con una mano.
-- **Orientación libre de intermediarios** con enlaces oficiales gratuitos (\`gob.mx\`).
-
----
-
-## 7. Bitácora de uso responsable de IA
-
-La declaración completa de herramientas, modelos, prompts y validación humana está disponible en el documento **Bitácora de Uso Responsable de IA - Tu Puente (PDF)** integrado en la sección de Documentación de la aplicación web.
+1. **Interfaz web adaptativa por idioma (Maya y Náhuatl simplificados):** Adaptar también encabezados, navegación y botones clave de la página cuando se elija Maya o Náhuatl.
+2. **Base de datos de respuestas predeterminadas ante fallos de API:** Servir respuestas guiadas y verificadas desde MySQL si falla la conexión con Gemini o se alcanza un límite de cuota.
+3. **Ampliación a más lenguas indígenas, iniciando con Seri (*Comcaac*) de Sonora:** Incorporar nuevas lenguas originarias de la región con acompañamiento comunitario.
 `;
 }
 
 const FUNCTIONAL_ITEMS = [
   {
     title: "Selector dual (Escribir duda / Hablar)",
-    desc: "Permite elegir entre chat por teclado o notas de voz Push-to-Talk (mantener presionado o activar por clic), compatible con pantallas táctiles y ratón.",
+    desc: "Chat escrito con foto comprimida opcional de aviso escolar y captura de voz mediante Web Speech API (es-MX) con respaldo MediaRecorder hacia voz.php.",
   },
   {
-    title: "Contexto regional y nivel educativo",
-    desc: "Selectores de Estado de la República Mexicana y Nivel escolar para adaptar requisitos, portales y pasos a la entidad del estudiante.",
+    title: "Fuentes verificadas + respaldo web",
+    desc: "Prioriza fuentes oficiales curadas en MySQL (fuente_verificada). Si no hay coincidencia local, consulta la API REST de Gemini con búsqueda en Google y muestra aviso de verificación.",
   },
   {
-    title: "Transcripción y lectura en voz alta",
-    desc: "Convierte el audio hablado en texto visible en el chat y permite escuchar cualquier respuesta con el botón Escuchar o de forma automática.",
+    title: "Lectura en voz alta en navegador",
+    desc: "Usa speechSynthesis (es-MX, velocidad 0.9) sin depender de un servicio TTS en servidor. En Maya o Náhuatl lee el resumen en español (resumen_es) con aviso claro.",
   },
   {
-    title: "Trámites comunes y directorio de guías",
-    desc: "Accesos rápidos y catálogo filtrable con requisitos, costos estimados y consejos para CURP, Acta de Nacimiento, Inscripción, Becas, Pagos y Constancias.",
+    title: "Lenguas indígenas en validación",
+    desc: "Responde en Maya o Náhuatl solo cuando el usuario las elige o escribe en ellas, mostrando etiqueta 'en validación', nota comunitaria y equivalente en español.",
   },
   {
-    title: "Fuentes oficiales verificables",
-    desc: "Extrae y muestra debajo de cada respuesta los enlaces oficiales encontrados mediante búsqueda en Google para consulta directa.",
+    title: "Privacidad y registro anónimo",
+    desc: "Nunca solicita CURP, domicilio, identificaciones ni datos económicos. No guarda imágenes ni audios; en MySQL solo registra métricas anónimas.",
   },
   {
-    title: "Vista Boceto móvil y ficha exportable",
-    desc: "Alterna entre Vista completa y Boceto móvil (390 px) en vivo, e incluye esta documentación lista para copiar en README.md o imprimir en PDF.",
+    title: "Compilación estática bajo /tupuente/app/",
+    desc: "Frontend compilado con Vite (base: '/tupuente/app/') para hospedarse en hosting compartido Apache/HostGator junto a WordPress + SpeedyCache.",
   },
 ];
 
 export const ProjectDocumentation: React.FC = () => {
   const [imageFailed, setImageFailed] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [healthLoading, setHealthLoading] = useState(false);
-  const [healthError, setHealthError] = useState<string | null>(null);
+  const [pingData, setPingData] = useState<PingResponse | null>(null);
+  const [pingLoading, setPingLoading] = useState(false);
+  const [pingError, setPingError] = useState<string | null>(null);
 
-  async function runHealthCheck() {
-    setHealthLoading(true);
-    setHealthError(null);
+  async function runPingCheck() {
+    setPingLoading(true);
+    setPingError(null);
     try {
-      const res = await fetch("/api/health");
-      if (!res.ok) throw new Error("El servidor no respondió correctamente.");
-      const data = (await res.json()) as HealthResponse;
-      setHealth(data);
+      const res = await fetch(API_ENDPOINTS.ping, {
+        method: "GET",
+        headers: getApiHeaders(false),
+      });
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      if (!contentType.includes("application/json")) {
+        throw new Error(
+          `El endpoint ${API_ENDPOINTS.ping} no devolvió JSON (HTTP ${res.status}). Verifica el despliegue PHP.`
+        );
+      }
+      const data = (await res.json()) as PingResponse;
+      if (!res.ok || !data.ok) {
+        throw new Error(`El servidor respondió con estado HTTP ${res.status}.`);
+      }
+      setPingData(data);
     } catch (err) {
-      setHealthError(
-        err instanceof Error ? err.message : "No se pudo consultar /api/health."
+      setPingError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo consultar /tupuente/api/ping.php."
       );
     } finally {
-      setHealthLoading(false);
+      setPingLoading(false);
     }
   }
 
@@ -175,15 +155,15 @@ export const ProjectDocumentation: React.FC = () => {
           <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#9A7148]">
-                <span>Documentación del proyecto</span>
+                <span>Documentación técnica</span>
                 <span aria-hidden="true">·</span>
                 <span>Campus Hermosillo</span>
                 <span aria-hidden="true">·</span>
-                <span>Equipo: Tu Puente</span>
+                <span>ODS 10 · HostGator PHP 8 + React</span>
               </div>
 
               <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900 text-balance leading-tight">
-                Tu Puente — Guía técnica y manual de usuario
+                Tu Puente — Arquitectura de producción y manual
               </h1>
 
               <div className="space-y-1.5 pt-1">
@@ -191,15 +171,14 @@ export const ProjectDocumentation: React.FC = () => {
                   1. Resumen ejecutivo
                 </h2>
                 <p className="text-stone-600 text-[15px] leading-relaxed">
-                  <strong className="text-stone-900">Tu Puente</strong> es una
-                  aplicación web de orientación educativa diseñada para acompañar
-                  a jóvenes de comunidades indígenas en México durante trámites
-                  escolares y de identidad, como CURP, actas de nacimiento,
-                  inscripciones, becas y pagos. Su propuesta innovadora combina
-                  comunicación accesible por texto y notas de voz (<em>Push-to-Talk</em>)
-                  con respuestas paso a paso en lenguaje claro, lectura en voz
-                  alta y verificación en portales oficiales mediante Gemini y
-                  búsqueda en Google.
+                  <strong className="text-stone-900">Tu Puente</strong> orienta a
+                  jóvenes de 15 a 17 años y sus familias de comunidades indígenas
+                  en México sobre CURP, actas de nacimiento, inscripciones,
+                  becas y pagos escolares. Opera como aplicación web estática en{" "}
+                  <code className="font-mono text-xs">/tupuente/app/</code>{" "}
+                  conectada a una API en PHP 8.3 y MySQL 8 en{" "}
+                  <code className="font-mono text-xs">/tupuente/api/</code>, sin
+                  Node.js en el servidor y sin exponer llaves al navegador.
                 </p>
               </div>
 
@@ -284,38 +263,11 @@ export const ProjectDocumentation: React.FC = () => {
         </div>
       </header>
 
-      {/* 2. Boceto y concepto + Alineación ODS 10 y 11 */}
+      {/* 2. Evolución arquitectónica */}
       <section className="space-y-5 print-break-inside-avoid">
         <h2 className="font-serif text-2xl font-semibold text-stone-900">
-          2. Boceto, concepto y alineación con los ODS
+          2. Concepto, ODS 10 y migración a hosting compartido
         </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2">
-            <h3 className="font-bold text-stone-900 text-sm">
-              Problema que atiende
-            </h3>
-            <p className="text-sm text-stone-600 leading-relaxed">
-              Muchos jóvenes provenientes de comunidades indígenas en México
-              enfrentan dificultades para iniciar o continuar su trayectoria
-              educativa debido a información dispersa, lenguaje burocrático
-              técnico en portales gubernamentales y dudas sobre requisitos,
-              pagos o convocatorias vigentes.
-            </p>
-          </div>
-
-          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2">
-            <h3 className="font-bold text-stone-900 text-sm">
-              Propuesta de solución
-            </h3>
-            <p className="text-sm text-stone-600 leading-relaxed">
-              Tu Puente ofrece un guía cercano por chat escrito o notas de voz
-              desde el navegador. Traduce procesos administrativos complejos en
-              pasos cortos, contextualiza según el estado y nivel escolar, y
-              muestra enlaces a portales oficiales para verificar cada dato.
-            </p>
-          </div>
-        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2">
@@ -323,44 +275,43 @@ export const ProjectDocumentation: React.FC = () => {
               ODS 10 · Reducción de las desigualdades
             </p>
             <p className="text-sm text-stone-600 leading-relaxed">
-              Disminuye la brecha informativa y digital que afecta a estudiantes
-              de comunidades indígenas al facilitar el acceso a trámites de
-              identidad, educación media superior, universidad y programas de
-              becas sin intermediarios.
+              Reduce barreras lingüísticas, tecnológicas y burocráticas para que
+              estudiantes de comunidades indígenas consulten trámites escolares y
+              de identidad sin intermediarios ni entrega de datos personales.
             </p>
           </div>
 
           <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2">
             <p className="text-xs font-semibold text-[#226628]">
-              ODS 11 · Ciudades y comunidades sostenibles
+              Entorno HostGator (sin Node.js)
             </p>
             <p className="text-sm text-stone-600 leading-relaxed">
-              Fortalece la inclusión social y el vínculo entre comunidades
-              rurales o indígenas y los servicios públicos y educativos,
-              reduciendo traslados innecesarios por falta de documentación
-              completa.
+              Frontend compilado como SPA estática en{" "}
+              <code className="font-mono text-xs">/tupuente/app/</code> y
+              backend en PHP 8.3 + PDO MySQL 8 en{" "}
+              <code className="font-mono text-xs">/tupuente/api/</code>, bajo
+              el host canónico{" "}
+              <code className="font-mono text-xs">
+                https://clubdecienciafronteriza.com
+              </code>
+              .
             </p>
           </div>
         </div>
 
-        {/* Revisión y mejoras aplicadas al boceto original */}
         <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
           <div className="px-5 py-4 border-b border-stone-200 bg-[#FAF8F5]/70">
             <h3 className="text-sm font-bold text-stone-900">
-              Evolución del boceto inicial al prototipo funcional
+              Comparativa: prototipo AI Studio vs. arquitectura en producción
             </h3>
-            <p className="text-xs text-stone-600 mt-0.5">
-              Comparativa técnica entre los archivos originales (index.html,
-              server.js, package.json) y la implementación actual.
-            </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-[#FAF8F5] border-b border-stone-200 text-stone-700">
                   <th className="py-3 px-4 font-bold w-48">Componente</th>
-                  <th className="py-3 px-4 font-bold">Hallazgo en el boceto</th>
-                  <th className="py-3 px-4 font-bold">Solución implementada</th>
+                  <th className="py-3 px-4 font-bold">Versión prototipo</th>
+                  <th className="py-3 px-4 font-bold">Arquitectura PHP + Estático</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-200">
@@ -386,7 +337,7 @@ export const ProjectDocumentation: React.FC = () => {
       {/* 3. Documentación funcional */}
       <section className="space-y-4 print-break-inside-avoid">
         <h2 className="font-serif text-2xl font-semibold text-stone-900">
-          3. Documentación funcional
+          3. Capacidades funcionales
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {FUNCTIONAL_ITEMS.map((feat, idx) => (
@@ -408,349 +359,239 @@ export const ProjectDocumentation: React.FC = () => {
         </div>
       </section>
 
-      {/* 4. Documentación técnica */}
+      {/* 4. Documentación técnica y endpoints PHP */}
       <section className="space-y-5 print-break-inside-avoid">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-serif text-2xl font-semibold text-stone-900">
-              4. Documentación técnica y arquitectura con Gemini
+              4. Arquitectura técnica y endpoints PHP
             </h2>
             <p className="text-sm text-stone-600">
-              Arquitectura cliente-servidor unificada en el puerto 3000 con
-              separación estricta de credenciales en el servidor.
+              El modelo de Gemini se configura en el servidor mediante la constante{" "}
+              <code className="font-mono text-xs">GEMINI_MODEL</code> en{" "}
+              <code className="font-mono text-xs">
+                /home2/beceacbf/config/tupuente_config.php
+              </code>
+              .
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => void runHealthCheck()}
-            disabled={healthLoading}
+            onClick={() => void runPingCheck()}
+            disabled={pingLoading}
             className="no-print inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-[#226628] hover:bg-[#184D1D] text-white rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            {healthLoading ? (
+            {pingLoading ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Activity className="w-3.5 h-3.5" />
             )}
-            <span>Verificar servidor (/api/health)</span>
+            <span>Probar servidor (ping.php)</span>
           </button>
         </div>
 
-        {/* Diagrama de flujo */}
         <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-stretch text-sm">
             <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs font-bold text-[#C8195B]">1. Cliente Web</p>
-              <p className="font-semibold text-stone-900">React 19 + Vite</p>
+              <p className="text-xs font-bold text-[#C8195B]">1. SPA Estática</p>
+              <p className="font-semibold text-stone-900">/tupuente/app/</p>
               <p className="text-xs text-stone-600">
-                Captura texto, selector estatal/nivel o audio WebM del micrófono.
+                React 19 + Vite, comprimiendo imágenes (máx. 1280 px) y capturando voz en navegador.
               </p>
             </div>
 
             <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs font-bold text-[#9A7148]">2. API Express</p>
-              <p className="font-semibold text-stone-900">server.ts (Multer)</p>
+              <p className="text-xs font-bold text-[#9A7148]">2. Seguridad PHP</p>
+              <p className="font-semibold text-stone-900">bootstrap.php</p>
               <p className="text-xs text-stone-600">
-                Valida entradas, inyecta prompt educativo y lee GEMINI_API_KEY.
+                Valida X-App-Token (hash_equals), rate limit por IP y zona America/Hermosillo.
               </p>
             </div>
 
             <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs font-bold text-[#226628]">3. Modelos Gemini</p>
-              <p className="font-semibold text-stone-900">
-                Hydrogen · Transcribe · TTS
-              </p>
+              <p className="text-xs font-bold text-[#226628]">3. MySQL + Gemini</p>
+              <p className="font-semibold text-stone-900">2 pasos de respuesta</p>
               <p className="text-xs text-stone-600">
-                Transcribe voz, consulta Google Search y genera audio WAV.
+                Primero fuentes verificadas en MySQL; si no hay, respaldo con Google Search.
               </p>
             </div>
 
             <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs font-bold text-stone-700">4. Salida Accesible</p>
-              <p className="font-semibold text-stone-900">Pasos + Fuentes + Voz</p>
+              <p className="text-xs font-bold text-stone-700">4. Salida Segura</p>
+              <p className="font-semibold text-stone-900">Pasos + Voz Browser</p>
               <p className="text-xs text-stone-600">
-                Muestra pasos numerados, enlaces oficiales y botón Escuchar.
+                Pasos cortos, fuentes con fecha, aviso de validación y speechSynthesis (es-MX).
               </p>
             </div>
           </div>
 
-          {healthError && (
+          {pingError && (
             <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-900">
-              {healthError}
+              {pingError}
             </div>
           )}
 
-          {health && (
-            <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          {pingData && (
+            <div className="bg-[#FAF8F5] border border-stone-200 rounded-xl p-4 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
               <div>
-                <span className="text-stone-500 block">Estado API</span>
-                <span className="font-bold text-[#226628]">{health.status}</span>
-              </div>
-              <div>
-                <span className="text-stone-500 block">Modelo de diálogo</span>
-                <span className="font-mono font-semibold text-stone-900">
-                  {health.models.chat}
+                <span className="text-stone-500 block">Estado</span>
+                <span className="font-bold text-[#226628]">
+                  {pingData.ok ? "OK" : "Error"}
                 </span>
               </div>
               <div>
-                <span className="text-stone-500 block">Transcripción</span>
+                <span className="text-stone-500 block">PHP</span>
                 <span className="font-mono font-semibold text-stone-900">
-                  {health.models.transcribe}
+                  {pingData.php}
                 </span>
               </div>
               <div>
-                <span className="text-stone-500 block">Clave en servidor</span>
+                <span className="text-stone-500 block">MySQL</span>
                 <span className="font-semibold text-stone-900">
-                  {health.apiKeyConfigured ? "Configurada" : "Pendiente en Secrets"}
+                  {pingData.db ? "Conectada" : "Sin conexión"}
+                </span>
+              </div>
+              <div>
+                <span className="text-stone-500 block">cURL / Config</span>
+                <span className="font-semibold text-stone-900">
+                  {pingData.curl && pingData.config ? "Listos" : "Pendiente"}
+                </span>
+              </div>
+              <div>
+                <span className="text-stone-500 block">Hora Hermosillo</span>
+                <span className="font-mono font-semibold text-stone-900">
+                  {pingData.hora_servidor}
                 </span>
               </div>
             </div>
           )}
         </div>
 
-        {/* Endpoints y stack */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <code className="font-mono text-xs font-semibold text-[#C8195B]">
-                POST /api/chat/text
+                POST /tupuente/api/chat.php
               </code>
-              <span className="text-xs text-stone-500">gemini-4-hydrogen</span>
+              <span className="text-xs text-stone-500">X-App-Token</span>
             </div>
             <p className="text-xs text-stone-600 leading-relaxed">
-              Procesa preguntas escritas con historial, contexto de estado/nivel
-              y grounding en Google Search.
+              Recibe pregunta, estado, nivel, idioma, hasta 6 turnos de historial
+              e imagen opcional comprimida. Consulta fuentes verificadas o usa
+              Google Search como respaldo.
             </p>
             <pre className="font-mono text-[11px] bg-[#FAF8F5] border border-stone-200 rounded-xl p-3 overflow-x-auto text-stone-800">
-{`Req: { message, history, stateContext, levelContext }
-Res: { reply, sources: [{ title, url }], updatedHistory }`}
+{`Req: { pregunta, estado, nivel, idioma, historial, imagen_base64?, imagen_mime? }
+Res: { ok, data: { idioma_detectado, idioma_estado, puede_confirmar, origen, resumen, resumen_es?, pasos[], consejo_practico, derivacion, fuentes[] }, ms }`}
             </pre>
           </div>
 
           <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <code className="font-mono text-xs font-semibold text-[#226628]">
-                POST /api/chat/audio
+                POST /tupuente/api/voz.php
               </code>
-              <span className="text-xs text-stone-500">
-                3.5-transcribe + 4-hydrogen
-              </span>
+              <span className="text-xs text-stone-500">Máx. 2 MB</span>
             </div>
             <p className="text-xs text-stone-600 leading-relaxed">
-              Recibe audio en memoria (Multer), lo transcribe en español y
-              genera una respuesta clara pensada para lectura oral.
+              Respaldo cuando Web Speech API no está disponible. Recibe{" "}
+              <code className="font-mono">audio_base64</code> (WebM, OGG, MP4,
+              MPEG o WAV), transcribe con <code className="font-mono">GEMINI_MODEL</code>{" "}
+              sin guardar el archivo y reutiliza <code className="font-mono">chat.php</code>.
             </p>
             <pre className="font-mono text-[11px] bg-[#FAF8F5] border border-stone-200 rounded-xl p-3 overflow-x-auto text-stone-800">
-{`Req: FormData(audio: Blob, history, stateContext)
-Res: { transcript, reply, sources, updatedHistory }`}
+{`Req: { audio_base64, audio_mime, idioma, estado, nivel }
+Res: { ok, data: { transcripcion, ...campos_de_chat }, ms }`}
             </pre>
-          </div>
-
-          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <code className="font-mono text-xs font-semibold text-[#9A7148]">
-                POST /api/tts
-              </code>
-              <span className="text-xs text-stone-500">
-                gemini-3.8-flash-lite-tts
-              </span>
-            </div>
-            <p className="text-xs text-stone-600 leading-relaxed">
-              Genera audio WAV en español (voz Kore) para reproducir cualquier
-              respuesta del asistente.
-            </p>
-            <pre className="font-mono text-[11px] bg-[#FAF8F5] border border-stone-200 rounded-xl p-3 overflow-x-auto text-stone-800">
-{`Req: { text: string }
-Res: { audioBase64: string, mimeType: "audio/wav" }`}
-            </pre>
-          </div>
-
-          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
-            <h3 className="text-sm font-bold text-stone-900">
-              Stack tecnológico y dependencias
-            </h3>
-            <ul className="space-y-1.5 text-xs text-stone-700 font-mono">
-              <li>Frontend: react ^19.0.1 · vite ^8.3.0 · tailwindcss ^4.3.3</li>
-              <li>Backend: express ^4.21.2 · multer ^2.5.0 · tsx ^4.21.0</li>
-              <li>IA: @google/genai ^3.6.1 · lucide-react ^0.546.0</li>
-            </ul>
           </div>
         </div>
       </section>
 
-      {/* 5. Manual de usuario */}
+      {/* 5. Compilación y despliegue */}
       <section className="space-y-5 print-break-inside-avoid">
         <h2 className="font-serif text-2xl font-semibold text-stone-900">
-          5. Manual de usuario
+          5. Compilación y despliegue en HostGator
         </h2>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Parte A: Instalación */}
-          <div className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
+          <div className="lg:col-span-6 bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
             <h3 className="text-sm font-bold text-stone-900">
-              A. Cómo instalar y abrir en local
+              A. Compilar frontend estático
             </h3>
-            <ol className="space-y-2.5 text-xs text-stone-700 leading-relaxed list-decimal pl-4">
+            <ol className="space-y-2 text-xs text-stone-700 leading-relaxed list-decimal pl-4">
               <li>
-                Clonar el repositorio:{" "}
+                Clonar{" "}
                 <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded break-all">
                   git clone https://github.com/Eufi246/TuPuenteGut.git
-                </code>
-                {" "}y entrar a{" "}
-                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
-                  TuPuenteGut
-                </code>
-              </li>
-              <li>
-                Instalar dependencias:{" "}
-                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
-                  npm install
-                </code>
-              </li>
-              <li>
-                Configurar la variable{" "}
-                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
-                  GEMINI_API_KEY
                 </code>{" "}
-                en un archivo <code className="font-mono">.env</code> local o en
-                el panel de secretos.
+                e instalar con <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">npm install</code>.
               </li>
               <li>
-                Iniciar el servidor con{" "}
+                Crear <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">.env.local</code>{" "}
+                (excluido de GitHub) con{" "}
                 <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
-                  npm run dev
-                </code>{" "}
-                y abrir{" "}
-                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
-                  http://localhost:3000
+                  VITE_APP_TOKEN=...
                 </code>
                 .
               </li>
+              <li>
+                Ejecutar{" "}
+                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
+                  npm run build
+                </code>{" "}
+                para generar <code className="font-mono">dist/</code> con{" "}
+                <code className="font-mono">base: '/tupuente/app/'</code>.
+              </li>
+              <li>
+                Subir el contenido de <code className="font-mono">dist/</code> a{" "}
+                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
+                  /home2/beceacbf/public_html/tupuente/app/
+                </code>{" "}
+                (incluyendo <code className="font-mono">.htaccess</code>).
+              </li>
             </ol>
           </div>
 
-          {/* Parte B: Uso paso a paso */}
-          <div className="lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
+          <div className="lg:col-span-6 bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
             <h3 className="text-sm font-bold text-stone-900">
-              B. Cómo usar Tu Puente por primera vez
+              B. Backend PHP y configuración segura
             </h3>
-            <ol className="space-y-2.5 text-sm text-stone-700 leading-relaxed list-decimal pl-4">
+            <ul className="space-y-2 text-xs text-stone-700 leading-relaxed list-disc pl-4">
               <li>
-                <strong>Elige cómo comunicarte:</strong> En la pantalla{" "}
-                <em>Prototipo en vivo</em>, toca <strong>Escribir duda</strong>{" "}
-                si prefieres usar teclado o <strong>Hablar</strong> si prefieres
-                enviar una nota de voz.
-              </li>
-              <li>
-                <strong>Indica tu estado y nivel (opcional):</strong> Selecciona
-                tu estado (por ejemplo, Sonora o Oaxaca) y nivel escolar para
-                recibir información ajustada a tu región.
+                Subir <code className="font-mono">php_backend/api/*</code> y{" "}
+                <code className="font-mono">php_backend/lib/*</code> a{" "}
+                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
+                  /home2/beceacbf/public_html/tupuente/
+                </code>{" "}
+                conservando el <code className="font-mono">.htaccess</code> de raíz de <code className="font-mono">tupuente/</code>.
               </li>
               <li>
-                <strong>Envía tu pregunta por texto:</strong> Escribe tu duda
-                abajo y presiona <strong>Enviar</strong>, o haz clic directo en
-                cualquier botón de <strong>Trámites comunes</strong>.
+                Importar <code className="font-mono">sql/migration_v2.sql</code> en phpMyAdmin sobre{" "}
+                <code className="font-mono">beceacbf_tupuente</code>.
               </li>
               <li>
-                <strong>Envía tu pregunta por voz:</strong> Permite el acceso al
-                micrófono cuando el navegador lo pida, mantén presionado el
-                botón verde mientras hablas y suéltalo para enviarlo.
-              </li>
-              <li>
-                <strong>Escucha o consulta enlaces:</strong> En cualquier
-                respuesta puedes presionar <strong>Escuchar</strong> para oírla
-                en voz alta, <strong>Copiar</strong> para guardarla o abrir la
-                pestaña <strong>Trámites y guías</strong> para revisar listas de
-                documentos.
-              </li>
-            </ol>
-          </div>
-        </div>
-      </section>
-
-      {/* 6. Accesibilidad e impacto */}
-      <section className="space-y-4 print-break-inside-avoid">
-        <h2 className="font-serif text-2xl font-semibold text-stone-900">
-          6. Accesibilidad e impacto esperado
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
-            <h3 className="text-sm font-bold text-stone-900">
-              Diseño inclusivo y accesible
-            </h3>
-            <ul className="space-y-2 text-sm text-stone-600 leading-relaxed">
-              <li className="flex items-start gap-2">
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full bg-[#C8195B] mt-2 shrink-0"
-                />
-                <span>
-                  Interacción multimodal por voz y lectura en voz alta para
-                  facilitar el uso desde teléfonos celulares.
-                </span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full bg-[#C8195B] mt-2 shrink-0"
-                />
-                <span>
-                  Explicaciones en pasos cortos sin tecnicismos burocráticos.
-                </span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full bg-[#C8195B] mt-2 shrink-0"
-                />
-                <span>
-                  Botones táctiles amplios con alto contraste para uso cómodo con
-                  una mano.
-                </span>
-              </li>
-            </ul>
-          </div>
-
-          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
-            <h3 className="text-sm font-bold text-stone-900">
-              Impacto comunitario
-            </h3>
-            <ul className="space-y-2 text-sm text-stone-600 leading-relaxed">
-              <li className="flex items-start gap-2">
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full bg-[#226628] mt-2 shrink-0"
-                />
-                <span>
-                  Orientación gratuita y sin intermediarios mediante enlaces
-                  oficiales (gob.mx y portales públicos).
-                </span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full bg-[#226628] mt-2 shrink-0"
-                />
-                <span>
-                  Prevención de errores en actas, CURP o líneas de pago antes de
-                  acudir a ventanillas escolares o municipales.
-                </span>
+                Agregar <code className="font-mono">MAX_AUDIO_BYTES</code> en{" "}
+                <code className="font-mono bg-stone-100 px-1.5 py-0.5 rounded">
+                  /home2/beceacbf/config/tupuente_config.php
+                </code>{" "}
+                (fuera de <code className="font-mono">public_html</code>).
               </li>
             </ul>
           </div>
         </div>
       </section>
 
-      {/* 7. Repositorio y Bitácora de Uso Responsable de IA (PDF) */}
+      {/* 6. Repositorio y Bitácora de Uso Responsable de IA (PDF) */}
       <section className="space-y-4 print-break-inside-avoid">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-serif text-2xl font-semibold text-stone-900">
-              7. Repositorio y bitácora de uso responsable de IA
+              6. Repositorio y bitácora de uso responsable de IA
             </h2>
             <p className="text-sm text-stone-600">
-              Acceso directo al código fuente en GitHub y al documento PDF con
-              la declaración completa de uso de inteligencia artificial.
+              Acceso al código fuente en GitHub y a la declaración completa de
+              uso responsable de inteligencia artificial (PDF).
             </p>
           </div>
 
@@ -820,6 +661,61 @@ Res: { audioBase64: string, mimeType: "audio/wav" }`}
               title="Bitácora de Uso Responsable de IA - Tu Puente"
               className="w-full h-[640px]"
             />
+          </div>
+        </div>
+      </section>
+
+      {/* 7. Futuro alcance */}
+      <section className="space-y-5 print-break-inside-avoid">
+        <div>
+          <h2 className="font-serif text-2xl font-semibold text-stone-900">
+            7. Futuro alcance (siguiente versión funcional)
+          </h2>
+          <p className="text-sm text-stone-600 mt-1">
+            Mejoras planificadas a partir de la retroalimentación recibida para
+            la próxima iteración de Tu Puente.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
+            <p className="text-xs font-semibold text-[#C8195B]">
+              01 · Interfaz multilenguaje
+            </p>
+            <h3 className="text-sm font-bold text-stone-900 leading-snug">
+              Cambio dinámico de la página a Maya y Náhuatl simplificados
+            </h3>
+            <p className="text-xs text-stone-600 leading-relaxed">
+              Vincular el selector de idioma con la interfaz web para adaptar
+              encabezados, botones principales y guías rápidas a una versión
+              simplificada en Maya o Náhuatl.
+            </p>
+          </div>
+
+          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
+            <p className="text-xs font-semibold text-[#226628]">
+              02 · Contingencia y disponibilidad
+            </p>
+            <h3 className="text-sm font-bold text-stone-900 leading-snug">
+              Base de datos con respuestas predeterminadas ante fallos de API
+            </h3>
+            <p className="text-xs text-stone-600 leading-relaxed">
+              Guardar un catálogo de respuestas validadas en MySQL para seguir
+              orientando al estudiante si falla temporalmente la API de Google.
+            </p>
+          </div>
+
+          <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-2.5">
+            <p className="text-xs font-semibold text-[#9A7148]">
+              03 · Cobertura regional
+            </p>
+            <h3 className="text-sm font-bold text-stone-900 leading-snug">
+              Nuevas lenguas indígenas, iniciando con Seri de Sonora
+            </h3>
+            <p className="text-xs text-stone-600 leading-relaxed">
+              Ampliar el soporte lingüístico con hablantes de la región,
+              comenzando por la lengua <strong>Seri (Comcaac)</strong> de Sonora.
+            </p>
           </div>
         </div>
       </section>
